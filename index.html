@@ -365,13 +365,13 @@
         </div>
 
         <div class="board-wrapper">
-            <div class="border-indicator border-green">▲ ضفة الفريق الأخضر (من الأعلى إلى الأسفل) ▲</div>
+            <div class="border-indicator border-green">▲ الأخضر: من الشمال الغربي إلى الجنوب الشرقي ▲</div>
             <div style="display: flex; align-items: center; gap: 8px;">
-                <div class="border-indicator border-orange" style="writing-mode: vertical-rl; padding: 15px 5px;">◀ البرتقالي</div>
+                <div class="border-indicator border-orange" style="writing-mode: vertical-rl; padding: 15px 5px;">◀ برتقالي: شمال شرقي</div>
                 <div id="hex-grid" class="hex-grid"></div>
-                <div class="border-indicator border-orange" style="writing-mode: vertical-rl; padding: 15px 5px;">البرتقالي ▶</div>
+                <div class="border-indicator border-orange" style="writing-mode: vertical-rl; padding: 15px 5px;">إلى الجنوب الغربي ▶</div>
             </div>
-            <div class="border-indicator border-green">▼ ضفة الفريق الأخضر (من الأعلى إلى الأسفل) ▼</div>
+            <div class="border-indicator border-green">▼ الأخضر: من الشمال الغربي إلى الجنوب الشرقي ▼</div>
         </div>
 
         <button class="btn btn-primary" id="open-buzzer-btn" style="display: none; width: 100%; padding: 16px; font-size: 1.3rem; margin-top: 0;" onclick="openBuzzer()">فتح الجرس 🔓</button>
@@ -692,7 +692,7 @@ window.onload = () => {
 
 function generateNewGrid() {
     stopHostTimer();
-    let shuffled = [...ARABIC_LETTERS].sort(() => Math.random() - 0.5).slice(0, 25);
+    let shuffled = fyShuffle(ARABIC_LETTERS).slice(0, 25);
     gameState.grid = shuffled.map(letter => ({ letter, owner: 'neutral' }));
     gameState.selectedIdx = null;
     gameState.questionText = "اختر حرفاً من الشبكة لبدء السؤال";
@@ -1466,9 +1466,22 @@ function bfsCheck(team, isStart, isEnd) {
    and end borders, same hex neighbours) but tracks parents and returns the
    shortest connected path as an array of grid indices, so the winning line
    can be highlighted. Returns [] when there is no line. */
+/* ===== BALANCE-SHORES (reversible alone, 2026-11-21) =====
+   Orthogonal goals: 61 shortest vertical chains vs 21 horizontal, same hex links.
+   These four shores are the opposite diagonals. Both have 7 shortest chains,
+   both of length 4 cells, and every step is an existing touching neighbor.
+   Undo: delete the four functions and put back r===0 / r===4 and c===0 / c===4
+   in findWinningPath and in the live checkWinCondition, and restore the border labels.
+   Green start = northwest. Green end = southeast.
+   Orange start = northeast. Orange end = southwest. */
+function greenShoreStart(r, c) { return (r === 0 && c <= 2) || (c === 0 && r <= 2); }
+function greenShoreEnd(r, c) { return (r === 4 && c >= 2) || (c === 4 && r >= 2); }
+function orangeShoreStart(r, c) { return (r === 0 && c >= 2) || (c === 4 && r <= 2); }
+function orangeShoreEnd(r, c) { return (r === 4 && c <= 2) || (c === 0 && r >= 2); }
+
 function findWinningPath(team) {
-    const isStart = team === 'green' ? (r, c) => r === 0 : (r, c) => c === 0;
-    const isEnd = team === 'green' ? (r, c) => r === 4 : (r, c) => c === 4;
+    const isStart = team === 'green' ? greenShoreStart : orangeShoreStart;
+    const isEnd = team === 'green' ? greenShoreEnd : orangeShoreEnd;
     const parent = new Map();
     const queue = [];
     for (let r = 0; r < 5; r++) {
@@ -2968,6 +2981,19 @@ function advanceStage() {
    letter_quiz 50% (MCQ whose correct answer starts with the letter).
    Generic sections stay in the bank file but are never served for a letter pick. */
 
+/* Fisher-Yates. Replaces sort(() => Math.random() - 0.5), which is not uniform.
+   Used by the live grid shuffle and by option shuffling. */
+function fyShuffle(list) {
+    const a = list.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = a[i];
+        a[i] = a[j];
+        a[j] = tmp;
+    }
+    return a;
+}
+
 const PICK_WEIGHTS = [
     ['word', 50], ['letter_quiz', 50]
 ];
@@ -3054,10 +3080,10 @@ function tryPickType(type, letter, stage) {
                     });
                 });
             }
-            const d = [...same.sort(() => Math.random() - 0.5).slice(0, 3)];
+            const d = fyShuffle(same).slice(0, 3);
             while (d.length < 3 && fb.length) d.push(fb.splice(Math.floor(Math.random() * fb.length), 1)[0]);
             if (d.length === 3) {
-                opts = [correct, d[0], d[1], d[2]].sort(() => Math.random() - 0.5);
+                opts = fyShuffle([correct, d[0], d[1], d[2]]);
             }
         }
         if (typeof it === 'string') {
@@ -3075,7 +3101,7 @@ function tryPickType(type, letter, stage) {
         const picked = pool && pool.length ? pickFromPool(usedKey('letter_quiz', letter), pool) : null;
         if (!picked) return false;
         const it = picked.item;
-        setQ(it.q, it.options[it.answer], it.options.slice(), '', 'letter_quiz');
+        setQ(it.q, it.options[it.answer], fyShuffle(it.options), '', 'letter_quiz');
         return true;
     }
     if (type === 'riddle') {
@@ -3090,6 +3116,7 @@ function tryPickType(type, letter, stage) {
         const picked = pool && pool.length ? pickFromPool(usedKey('challenges', stage), pool) : null;
         if (!picked) return false;
         const ex = picked.item.examples || [];
+        // Challenge stays manual: no option buttons, the host judges صح/خطأ.
         setQ(picked.item.q + ' ⏱️ (30 ثانية)', ex.join('، ') || '-', null, ex.length ? 'مثال: ' + ex[0] : '', 'challenge');
         return true;
     }
@@ -3097,10 +3124,11 @@ function tryPickType(type, letter, stage) {
         const pool = S.truefalse && S.truefalse[stage];
         const picked = pool && pool.length ? pickFromPool(usedKey('truefalse', stage), pool) : null;
         if (!picked) return false;
-        setQ(picked.item.q, picked.item.answer ? 'صح ✅' : 'خطأ ❌', ['صح ✅', 'خطأ ❌'], '', 'truefalse');
+        setQ(picked.item.q, picked.item.answer ? 'صح ✅' : 'خطأ ❌', fyShuffle(['صح ✅', 'خطأ ❌']), '', 'truefalse');
         return true;
     }
-    // MCQ types: quiz, proverb, whoami, synonyms, saudi
+    // Sections other than word and letter_quiz are tied to the cell as a board
+    // square only. The letter on the cell does not filter them.
     const secMap = { quiz: 'quiz', proverb: 'proverbs', whoami: 'whoami', synonyms: 'synonyms', saudi: 'saudi' };
     const sec = secMap[type];
     if (!sec) return false;
@@ -3108,10 +3136,10 @@ function tryPickType(type, letter, stage) {
     const picked = pool && pool.length ? pickFromPool(usedKey(sec, stage), pool) : null;
     if (!picked) return false;
     const it = picked.item;
-    const opts = it.options.slice();
-    const correct = opts[it.answer];
-    const wrong = opts.map((o, i) => i).filter(i => i !== it.answer);
-    const elim = wrong.length ? opts[wrong[Math.floor(Math.random() * wrong.length)]] : '';
+    const correct = it.options[it.answer];
+    const opts = fyShuffle(it.options);
+    const wrong = opts.filter((o) => o !== correct);
+    const elim = wrong.length ? wrong[Math.floor(Math.random() * wrong.length)] : '';
     setQ(it.q, correct, opts, elim ? '«' + elim + '» ليست الإجابة' : '', type);
     return true;
 }
@@ -3120,18 +3148,30 @@ function pickQuestionForLetter(letter) {
     const stage = STAGE_KEYS[gameState.stageIndex] || 'easy';
     const S = (BANK && BANK.sections) || {};
     const hasFullBank = !!S.quiz;
-    let type = 'word';
+    /* STAGE-MIX (reversible alone): replace this table with PICK_WEIGHTS
+       (word 50 / letter_quiz 50) to restore the old draw.
+       Easy: words, true/false, Saudi. Medium: facts and synonyms.
+       Hard and expert: riddles, who am I, proverbs, and the single unsplit
+       letter_quiz list — heavier on expert, which is the last stage.
+       Non-letter sections ignore the cell's letter. */
+    const STAGE_MIX = {
+        easy: [['word', 40], ['truefalse', 30], ['saudi', 30]],
+        medium: [['quiz', 60], ['synonyms', 40]],
+        hard: [['riddle', 22], ['whoami', 22], ['proverb', 22], ['letter_quiz', 34]],
+        expert: [['riddle', 16], ['whoami', 16], ['proverb', 16], ['letter_quiz', 52]]
+    };
+    const weights = STAGE_MIX[stage] || STAGE_MIX.easy;
+    let type = weights[0][0];
     if (hasFullBank) {
         const roll = Math.random() * 100;
         let acc = 0;
-        for (const [t, w] of PICK_WEIGHTS) {
+        for (const [t, w] of weights) {
             acc += w;
             if (roll < acc) { type = t; break; }
         }
     }
     if (tryPickType(type, letter, stage)) return;
-    const fallbacks = ['word', 'letter_quiz'];
-    for (const fb of fallbacks) {
+    for (const [fb] of weights) {
         if (fb === type) continue;
         if (tryPickType(fb, letter, stage)) return;
     }
@@ -3208,11 +3248,11 @@ function onLineComplete(team) {
 }
 
 function checkWinCondition() {
-    if (bfsCheck('green', (r, c) => r === 0, (r, c) => r === 4)) {
+    if (bfsCheck('green', greenShoreStart, greenShoreEnd)) {
         onLineComplete('green');
         return;
     }
-    if (bfsCheck('orange', (r, c) => c === 0, (r, c) => c === 4)) {
+    if (bfsCheck('orange', orangeShoreStart, orangeShoreEnd)) {
         onLineComplete('orange');
         return;
     }
