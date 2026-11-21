@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>مسابقة حروف التفاعلية</title>
+    <title>مسابقة الحروف</title>
     <!-- PeerJS 1.5.2 vendored INLINE (same code as https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js) -->
     <!-- Inlined because the unpkg CDN fails to load in the in-app/sandbox browser (net::ERR_TUNNEL_CONNECTION_FAILED), -->
     <!-- which left `Peer` undefined and made room creation throw "Peer is not defined" (game dead from the first click). -->
@@ -94,6 +94,11 @@
         .field-label { display: block; font-size: 0.95rem; color: #cbd5e1; text-align: right; margin-top: 10px; }
         .lobby-row { display: flex; gap: 10px; }
         .lobby-row > * { flex: 1; }
+        /* SETUP-COMPACT (reversible alone): shrink and pair the host setup lists. */
+        #host-create-section .select-field { padding: 6px 8px; margin: 3px 0; font-size: 0.82rem; }
+        #host-create-section .field-label { font-size: 0.78rem; margin-top: 4px; }
+        #host-create-section h2 { font-size: 1.05rem; margin-bottom: 6px; }
+        #host-create-section .lobby-row { gap: 8px; }
         .check-row { display: flex; align-items: center; gap: 8px; justify-content: flex-start; margin-top: 12px; font-size: 1rem; }
         .check-row input { width: 20px; height: 20px; }
         .room-code-big { font-size: 3rem; font-weight: 900; letter-spacing: 0.4em; color: #38bdf8; text-align: center; direction: ltr; margin: 8px 0; }
@@ -186,7 +191,7 @@
 </head>
 <body>
 
-    <h1>مسابقة حروف التفاعلية</h1>
+    <h1>مسابقة الحروف</h1>
 
     <!-- 1. شاشة البداية -->
     <div id="lobby-screen" class="screen active">
@@ -194,25 +199,28 @@
             
             <div id="host-create-section">
                 <h2 style="margin-bottom: 12px;">إعداد المسابقة (للمقدم)</h2>
-                <label style="font-size: 0.95rem; color: #cbd5e1;">اختر المستوى العمري الفني للمسابقة:</label>
-                <select id="initial-level-select" class="select-field">
-                    <option value="all">جميع الأعمار (بنك شامل)</option>
-                    <option value="10-15">من 10 إلى 15 سنة (ناشئين)</option>
-                    <option value="15-20">من 15 إلى 20 سنة (شباب)</option>
-                    <option value="20-25">من 20 إلى 25 سنة (جامعيين)</option>
-                    <option value="25-50">من 25 إلى 50 سنة (محترفين)</option>
-                </select>
-                <label class="field-label">عدد اللاعبين:</label>
-                <select id="mode-select" class="select-field">
-                    <option value="1v1">لاعبان (1 ضد 1)</option>
-                    <option value="2v2">4 لاعبين (2 ضد 2)</option>
-                </select>
+                <div class="lobby-row">
+                    <div>
+                        <label class="field-label">المستوى العمري:</label>
+                        <select id="initial-level-select" class="select-field">
+                            <option value="15-20" selected>15 - 20 سنة (شباب)</option>
+                            <option value="20-25">20 - 25 سنة (جامعيين)</option>
+                            <option value="25-50">25 - 50 سنة (محترفين)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label">عدد اللاعبين:</label>
+                        <select id="mode-select" class="select-field">
+                            <option value="1v1">لاعبان (1 ضد 1)</option>
+                            <option value="2v2">4 لاعبين (2 ضد 2)</option>
+                        </select>
+                    </div>
+                </div>
                 <div class="lobby-row">
                     <div>
                         <label class="field-label">مرحلة البداية:</label>
                         <select id="stage-select" class="select-field">
-                            <option value="easy">سهل</option>
-                            <option value="medium">متوسط</option>
+                            <option value="medium" selected>متوسط</option>
                             <option value="hard">صعب</option>
                             <option value="expert">خبير</option>
                         </select>
@@ -227,16 +235,22 @@
                         </select>
                     </div>
                 </div>
-                <label class="field-label">نافذة الإجابة (10 ثوانٍ):</label>
-                <select id="answer-lock-select" class="select-field">
-                    <option value="strict" selected>قفل صارم (الافتراضي)</option>
-                    <option value="warn">تنبيه فقط</option>
-                </select>
-                <label class="field-label">التقدم:</label>
-                <select id="progression-select" class="select-field">
-                    <option value="stages">مراحل متدرجة (سهل ← خبير)</option>
-                    <option value="single">جولة واحدة فاصلة</option>
-                </select>
+                <div class="lobby-row">
+                    <div>
+                        <label class="field-label">نافذة الإجابة (10 ثوانٍ):</label>
+                        <select id="answer-lock-select" class="select-field">
+                            <option value="strict" selected>قفل صارم (الافتراضي)</option>
+                            <option value="warn">تنبيه فقط</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label">التقدم:</label>
+                        <select id="progression-select" class="select-field">
+                            <option value="stages">مراحل متدرجة (متوسط ← خبير)</option>
+                            <option value="single">جولة واحدة فاصلة</option>
+                        </select>
+                    </div>
+                </div>
                 <label class="check-row"><input type="checkbox" id="host-play-check" onchange="document.getElementById('host-team-row').style.display=this.checked?'flex':'none'"> العب معهم (المقدم يلعب أيضاً)</label>
                 <div id="host-team-row" class="lobby-row" style="display:none;">
                     <div>
@@ -327,8 +341,6 @@
                 <div class="flex-row">
                     <label style="font-size: 0.9rem; color: #cbd5e1;">المستوى:</label>
                     <select id="live-level-select" class="select-field" style="width: auto; margin: 0; padding: 6px 12px; font-size: 0.9rem;" onchange="changeLevel(this.value)">
-                        <option value="all">جميع الأعمار (شامل)</option>
-                        <option value="10-15">10 - 15 سنة</option>
                         <option value="15-20">15 - 20 سنة</option>
                         <option value="20-25">20 - 25 سنة</option>
                         <option value="25-50">25 - 50 سنة</option>
@@ -379,7 +391,7 @@
         <div class="panel" style="text-align: center;">
             <div class="flex-row" style="justify-content: center; gap: 15px; margin-bottom: 6px;">
                 <span style="font-size: 1.1rem; color: #94a3b8;">الحرف المختار: <strong id="current-letter" style="color: #38bdf8; font-size: 1.5rem;">-</strong></span>
-                <span id="current-level-badge" class="level-badge">المستوى: جميع الأعمار</span>
+                <span id="current-level-badge" class="level-badge">المستوى: 15 - 20 سنة (شباب)</span>
             </div>
             <div id="current-question" style="font-size: 1.3rem; font-weight: bold; margin: 10px 0;">اختر حرفاً من الشبكة لبدء السؤال</div>
             <div id="question-options"></div>
@@ -463,8 +475,6 @@
 
 <script>
 const LEVEL_NAMES = {
-    "all": "جميع الأعمار (شامل)",
-    "10-15": "10 - 15 سنة (ناشئين)",
     "15-20": "15 - 20 سنة (شباب)",
     "20-25": "20 - 25 سنة (جامعيين)",
     "25-50": "25 - 50 سنة (محترفين)"
@@ -662,7 +672,7 @@ let MAX_TIMER_SECONDS = 90; // turn timer: was the 10s buzzer timer; set per-tur
 let gameState = {
     grid: [],
     selectedIdx: null,
-    ageLevel: "all",
+    ageLevel: "15-20",
     questionText: "اختر حرفاً من الشبكة لبدء السؤال",
     answerText: "-",
     qIndex: 0,
@@ -806,7 +816,7 @@ function renderUI() {
     const selCell = gameState.selectedIdx !== null ? gameState.grid[gameState.selectedIdx] : null;
     document.getElementById('current-letter').textContent = selCell ? selCell.letter : '-';
     document.getElementById('current-question').textContent = gameState.questionText;
-    document.getElementById('current-level-badge').textContent = "المستوى: " + (LEVEL_NAMES[gameState.ageLevel] || "جميع الأعمار");
+    document.getElementById('current-level-badge').textContent = "المستوى: " + (LEVEL_NAMES[gameState.ageLevel] || "15 - 20 سنة (شباب)");
 
     if (isHost) {
         // (2026-11-13) The correct answer is shown to the host ONLY when the
@@ -1566,7 +1576,7 @@ Object.assign(gameState, {
     phase: 'lobby', stageIndex: 0, turn: 'green', turnSeconds: 90,
     paused: null, lastMove: '', questionOptions: null, questionType: '',
     questionHint: '', hintsUsed: {}, roster: [],
-    settings: { mode: '1v1', stage: 'easy', timer: 90, hostPlay: false, hostTeam: 'green', progression: 'stages', answerLock: 'strict' },
+    settings: { mode: '1v1', stage: 'medium', timer: 90, hostPlay: false, hostTeam: 'green', progression: 'stages', answerLock: 'strict' },
     bankStats: { used: 0, total: 0, version: '' },
     stageWinner: null, solo: false, roomCodeShort: '', winningPath: [],
     turnTimeLeftAtBuzz: 0, buzzedOutTeams: {}, optionsRevealed: false,
@@ -1576,8 +1586,8 @@ Object.assign(gameState, {
 const CONN_MAX_ATTEMPTS = 3;
 const CONN_HOST_TIMEOUT_MS = 12000;
 const CONN_JOIN_TIMEOUT_MS = 10000;
-const STAGE_KEYS = ['easy', 'medium', 'hard', 'expert'];
-const STAGE_NAMES = { easy: 'سهل', medium: 'متوسط', hard: 'صعب', expert: 'خبير' };
+const STAGE_KEYS = ['medium', 'hard', 'expert'];
+const STAGE_NAMES = { medium: 'متوسط', hard: 'صعب', expert: 'خبير' };
 let hostAttempt = { n: 0, timer: null };
 let joinAttempt = { n: 0, timer: null };
 let lastJoinTeam = 'green';
@@ -1632,7 +1642,7 @@ function initHost() {
     if (lv) lv.value = initLevel;
     gameState.settings = {
         mode: (document.getElementById('mode-select') || {}).value || '1v1',
-        stage: (document.getElementById('stage-select') || {}).value || 'easy',
+        stage: (document.getElementById('stage-select') || {}).value || 'medium',
         progression: (document.getElementById('progression-select') || {}).value || 'stages',
         timer: parseInt(((document.getElementById('timer-select') || {}).value || '90'), 10),
         hostPlay: !!((document.getElementById('host-play-check') || {}).checked),
@@ -2116,7 +2126,7 @@ function renderRoomLobby() {
     const sum = document.getElementById('lobby-settings-summary');
     if (sum) {
         const s = gameState.settings || {};
-        sum.textContent = 'الوضع: ' + (s.mode === '2v2' ? '4 لاعبين (2 ضد 2)' : 'لاعبان (1 ضد 1)') + ' • المرحلة: ' + (STAGE_NAMES[s.stage] || 'سهل') + ' • المؤقّت: ' + (s.timer === 0 ? 'بدون مؤقّت' : (s.timer || 60) + ' ثانية') + ' • نافذة الإجابة: ' + (s.answerLock === 'warn' ? 'تنبيه فقط' : 'قفل صارم') + ' • التقدم: ' + (s.progression === 'single' ? 'جولة واحدة' : 'مراحل متدرجة');
+        sum.textContent = 'الوضع: ' + (s.mode === '2v2' ? '4 لاعبين (2 ضد 2)' : 'لاعبان (1 ضد 1)') + ' • المرحلة: ' + (STAGE_NAMES[s.stage] || 'متوسط') + ' • المؤقّت: ' + (s.timer === 0 ? 'بدون مؤقّت' : (s.timer || 60) + ' ثانية') + ' • نافذة الإجابة: ' + (s.answerLock === 'warn' ? 'تنبيه فقط' : 'قفل صارم') + ' • التقدم: ' + (s.progression === 'single' ? 'جولة واحدة' : 'مراحل متدرجة');
     }
     const startBtn = document.getElementById('start-game-btn');
     if (startBtn) startBtn.style.display = isHost ? 'block' : 'none';
@@ -2168,7 +2178,7 @@ function startGame(force) {
         return;
     }
     gameState.phase = 'playing';
-    gameState.stageIndex = STAGE_KEYS.indexOf(gameState.settings.stage || 'easy');
+    gameState.stageIndex = STAGE_KEYS.indexOf(gameState.settings.stage || 'medium');
     if (gameState.stageIndex < 0) gameState.stageIndex = 0;
     gameState.turn = 'green';
     gameState.scores = { green: 0, orange: 0 };
@@ -2224,7 +2234,7 @@ function rematch() {
     if (!isHost) return;
     gameState.scores = { green: 0, orange: 0 };
     manualScoreDelta.green = 0; manualScoreDelta.orange = 0;
-    gameState.stageIndex = STAGE_KEYS.indexOf(gameState.settings.stage || 'easy');
+    gameState.stageIndex = STAGE_KEYS.indexOf(gameState.settings.stage || 'medium');
     if (gameState.stageIndex < 0) gameState.stageIndex = 0;
     gameState.winner = null;
     gameState.stageWinner = null;
@@ -2244,7 +2254,7 @@ function startSinglePlayer() {
     gameState.phase = 'playing';
     gameState.settings = {
         mode: '1v1',
-        stage: (document.getElementById('stage-select') || {}).value || 'easy',
+        stage: (document.getElementById('stage-select') || {}).value || 'medium',
         progression: (document.getElementById('progression-select') || {}).value || 'stages',
         timer: parseInt(((document.getElementById('timer-select') || {}).value || '90'), 10),
         hostPlay: true,
@@ -2559,7 +2569,7 @@ function embeddedBankFallback() {
     const sections = { words: { easy: {}, medium: {}, hard: {}, expert: {} } };
     const letters = Object.keys(QUESTIONS_BY_AGE);
     let total = 0;
-    const levelMap = { '10-15': 'easy', '15-20': 'medium', '20-25': 'hard', '25-50': 'expert' };
+    const levelMap = { '15-20': 'medium', '20-25': 'hard', '25-50': 'expert' };
     letters.forEach(letter => {
         Object.entries(QUESTIONS_BY_AGE[letter]).forEach(([age, items]) => {
             const lvl = levelMap[age];
@@ -2891,7 +2901,7 @@ function renderExtraUI() {
     const al = document.getElementById('answer-lock-live');
     if (al && document.activeElement !== al) al.value = (gameState.settings && gameState.settings.answerLock === 'warn') ? 'warn' : 'strict';
     const lvl = document.getElementById('current-level-badge');
-    if (lvl) lvl.textContent = 'المرحلة: ' + (STAGE_NAMES[STAGE_KEYS[gameState.stageIndex]] || 'سهل') + ' • ' + (LEVEL_NAMES[gameState.ageLevel] || 'جميع الأعمار');
+    if (lvl) lvl.textContent = 'المرحلة: ' + (STAGE_NAMES[STAGE_KEYS[gameState.stageIndex]] || 'متوسط') + ' • ' + (LEVEL_NAMES[gameState.ageLevel] || '15 - 20 سنة (شباب)');
     const pb = document.getElementById('pause-banner');
     if (pb) {
         if (gameState.paused && gameState.paused.joined !== false && gameState.paused.name) {
@@ -2920,7 +2930,7 @@ function renderExtraUI() {
     const sb = document.getElementById('stage-banner');
     const nsb = document.getElementById('next-stage-btn');
     if (sb) {
-        if (gameState.stageWinner && gameState.stageIndex < 3) {
+        if (gameState.stageWinner && gameState.stageIndex < 2) {
             sb.style.display = 'block';
             sb.textContent = '🎉 اكتملت مرحلة ' + STAGE_NAMES[STAGE_KEYS[gameState.stageIndex]] + '! الفريق الفائز بالمرحلة: ' + (gameState.stageWinner === 'green' ? 'الأخضر 🟢' : 'البرتقالي 🟠');
             if (nsb && isHost) nsb.style.display = 'inline-flex';
@@ -2941,7 +2951,7 @@ function renderExtraUI() {
     }
     const fs = document.getElementById('final-screen');
     if (fs) {
-        if (gameState.winner && (gameState.stageIndex >= 3 || (gameState.settings && gameState.settings.progression === 'single')) && gameState.phase === 'playing') {
+        if (gameState.winner && (gameState.stageIndex >= 2 || (gameState.settings && gameState.settings.progression === 'single')) && gameState.phase === 'playing') {
             fs.classList.add('show');
             const ft = document.getElementById('final-title');
             if (ft) ft.textContent = '🎉 مبروك! الفائز هو ' + (gameState.winner === 'green' ? 'الفريق الأخضر 🟢' : 'الفريق البرتقالي 🟠');
@@ -2963,7 +2973,7 @@ renderUI = function () {
 /* ---------- advanceStage (used by Edit B's win hook; host only) ---------- */
 function advanceStage() {
     if (!isHost) return;
-    if (!gameState.stageWinner || gameState.stageIndex >= 3) return;
+    if (!gameState.stageWinner || gameState.stageIndex >= 2) return;
     gameState.stageIndex++;
     gameState.stageWinner = null;
     gameState.winner = null;
@@ -3026,6 +3036,26 @@ function tryPickType(type, letter, stage) {
         gameState.questionHint = hint || '';
         gameState.questionType = qtype;
     };
+    // LETTER-LINK: solved answer must start with the selected letter.
+    // number answer = index into options; string answer (riddles) is itself.
+    // Normalize: drop tatweel and diacritics, fold أ/إ/آ to ا, drop a leading
+    // "ال" unless the selected letter is أ (same rule as word options).
+    const solvedText = (item) => {
+        if (!item) return '';
+        if (typeof item.answer === 'number' && Array.isArray(item.options)) return String(item.options[item.answer] || '');
+        if (typeof item.answer === 'string') return item.answer;
+        if (typeof item.a === 'string') return item.a;
+        return '';
+    };
+    const normAr = (s) => String(s || '').replace(/ـ/g, '').replace(/[\u064B-\u0652\u0670]/g, '').replace(/[أإآ]/g, 'ا').trim();
+    const answerMatchesLetter = (text, L) => {
+        let s = normAr(text);
+        const letterNorm = normAr(L);
+        if (!letterNorm) return false;
+        if (letterNorm !== 'ا' && s.startsWith('ال')) s = s.slice(2);
+        return s.charAt(0) === letterNorm.charAt(0);
+    };
+    const letterPool = (raw) => (raw || []).filter((it) => answerMatchesLetter(solvedText(it), letter));
     if (type === 'word') {
         // Harder-word rule (2026-11-11, "أصعب للكل"): the correct word must be
         // at least MIN_WORD_LEN[stage] letters long, so the prompt is not
@@ -3105,35 +3135,28 @@ function tryPickType(type, letter, stage) {
         return true;
     }
     if (type === 'riddle') {
-        const pool = S.riddles && S.riddles[stage];
-        const picked = pool && pool.length ? pickFromPool(usedKey('riddles', stage), pool) : null;
+        const pool = letterPool(S.riddles && S.riddles[stage]);
+        const picked = pool.length ? pickFromPool(usedKey('riddles', stage + ':' + letter), pool) : null;
         if (!picked) return false;
         setQ(picked.item.q, picked.item.answer, null, picked.item.hint || '', 'riddle');
         return true;
     }
     if (type === 'challenge') {
-        const pool = S.challenges && S.challenges[stage];
-        const picked = pool && pool.length ? pickFromPool(usedKey('challenges', stage), pool) : null;
-        if (!picked) return false;
-        const ex = picked.item.examples || [];
-        // Challenge stays manual: no option buttons, the host judges صح/خطأ.
-        setQ(picked.item.q + ' ⏱️ (30 ثانية)', ex.join('، ') || '-', null, ex.length ? 'مثال: ' + ex[0] : '', 'challenge');
-        return true;
+        // Challenges are not letter-linked (examples, not a solved answer).
+        // Return false so the fallback chain moves on.
+        return false;
     }
     if (type === 'truefalse') {
-        const pool = S.truefalse && S.truefalse[stage];
-        const picked = pool && pool.length ? pickFromPool(usedKey('truefalse', stage), pool) : null;
-        if (!picked) return false;
-        setQ(picked.item.q, picked.item.answer ? 'صح ✅' : 'خطأ ❌', fyShuffle(['صح ✅', 'خطأ ❌']), '', 'truefalse');
-        return true;
+        // صح/خطأ is never letter-linked. Never present it for a cell letter.
+        return false;
     }
-    // Sections other than word and letter_quiz are tied to the cell as a board
-    // square only. The letter on the cell does not filter them.
+    // Section questions (quiz, proverb, whoami, synonyms, saudi) are accepted
+    // only when the solved answer starts with the selected letter.
     const secMap = { quiz: 'quiz', proverb: 'proverbs', whoami: 'whoami', synonyms: 'synonyms', saudi: 'saudi' };
     const sec = secMap[type];
     if (!sec) return false;
-    const pool = S[sec] && S[sec][stage];
-    const picked = pool && pool.length ? pickFromPool(usedKey(sec, stage), pool) : null;
+    const pool = letterPool(S[sec] && S[sec][stage]);
+    const picked = pool.length ? pickFromPool(usedKey(sec, stage + ':' + letter), pool) : null;
     if (!picked) return false;
     const it = picked.item;
     const correct = it.options[it.answer];
@@ -3145,22 +3168,22 @@ function tryPickType(type, letter, stage) {
 }
 
 function pickQuestionForLetter(letter) {
-    const stage = STAGE_KEYS[gameState.stageIndex] || 'easy';
+    const stage = STAGE_KEYS[gameState.stageIndex] || 'medium';
     const S = (BANK && BANK.sections) || {};
     const hasFullBank = !!S.quiz;
     /* STAGE-MIX (reversible alone): replace this table with PICK_WEIGHTS
        (word 50 / letter_quiz 50) to restore the old draw.
-       Easy: words, true/false, Saudi. Medium: facts and synonyms.
-       Hard and expert: riddles, who am I, proverbs, and the single unsplit
-       letter_quiz list — heavier on expert, which is the last stage.
-       Non-letter sections ignore the cell's letter. */
+       Medium: facts and synonyms. Hard and expert: riddles, who am I,
+       proverbs, and the single unsplit letter_quiz list — heavier on expert.
+       Section answers must start with the selected letter (see tryPickType);
+       if none match, the type returns false and the chain below continues.
+       Final fallback is always a letter-linked word or letter question. */
     const STAGE_MIX = {
-        easy: [['word', 40], ['truefalse', 30], ['saudi', 30]],
         medium: [['quiz', 60], ['synonyms', 40]],
         hard: [['riddle', 22], ['whoami', 22], ['proverb', 22], ['letter_quiz', 34]],
         expert: [['riddle', 16], ['whoami', 16], ['proverb', 16], ['letter_quiz', 52]]
     };
-    const weights = STAGE_MIX[stage] || STAGE_MIX.easy;
+    const weights = STAGE_MIX[stage] || STAGE_MIX.medium;
     let type = weights[0][0];
     if (hasFullBank) {
         const roll = Math.random() * 100;
@@ -3175,6 +3198,9 @@ function pickQuestionForLetter(letter) {
         if (fb === type) continue;
         if (tryPickType(fb, letter, stage)) return;
     }
+    // Final fallback: always a letter-linked word or letter question.
+    if (tryPickType('word', letter, stage)) return;
+    if (tryPickType('letter_quiz', letter, stage)) return;
     gameState.questionText = 'سؤال مفتوح بحرف ' + letter;
     gameState.answerText = '-';
     gameState.questionOptions = null;
@@ -3233,7 +3259,7 @@ function changeQuestion() {
 function onLineComplete(team) {
     // Fix 6: record the winning cells so the line can be highlighted.
     gameState.winningPath = findWinningPath(team) || [];
-    if ((gameState.settings && gameState.settings.progression === 'single') || gameState.stageIndex >= 3) {
+    if ((gameState.settings && gameState.settings.progression === 'single') || gameState.stageIndex >= 2) {
         gameState.winner = team;
         gameState.stageWinner = null;
         gameState.lastMove = '🏆 أكمل الفريق ' + (team === 'green' ? 'الأخضر 🟢' : 'البرتقالي 🟠') + ' خطاً — فاز بالمسابقة!';
