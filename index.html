@@ -227,6 +227,11 @@
                         </select>
                     </div>
                 </div>
+                <label class="field-label">نافذة الإجابة (10 ثوانٍ):</label>
+                <select id="answer-lock-select" class="select-field">
+                    <option value="strict" selected>قفل صارم (الافتراضي)</option>
+                    <option value="warn">تنبيه فقط</option>
+                </select>
                 <label class="field-label">التقدم:</label>
                 <select id="progression-select" class="select-field">
                     <option value="stages">مراحل متدرجة (سهل ← خبير)</option>
@@ -350,6 +355,7 @@
 
         <div id="buzz-banner" class="buzz-alert"></div>
         <div id="conn-banner" class="buzz-alert" style="background: #dc2626; display: none;"></div>
+        <button id="reconnect-btn" class="btn btn-primary" style="display: none; width: 100%; margin: 8px 0; padding: 16px; font-size: 1.25rem;" onclick="reconnectPlayer()">إعادة الاتصال</button>
         <div id="timer-box" class="timer-box">
             <div style="font-size: 0.9rem; color: #cbd5e1;">الوقت المتبقي للإجابة</div>
             <div id="timer-digits" class="timer-digits">10</div>
@@ -379,11 +385,19 @@
             <div id="question-options"></div>
             <button id="buzzer-btn" class="btn buzzer-btn" style="display: none; width: 100%; margin-top: 12px; padding: 16px; font-size: 1.3rem;" onclick="sendBuzz()">اضغط الجرس للإجابة! 🔔</button>
             <div id="last-move">—</div>
+            <div id="private-hint" style="display: none; margin-top: 8px; color: #fbbf24; font-weight: bold;"></div>
         </div>
 
         <div id="host-controls" class="panel" style="display: none;">
             <div style="margin-bottom: 12px; font-size: 1.1rem; background: #1e293b; padding: 10px; border-radius: 8px; text-align: center;">
                 الإجابة الصحيحة (تظهر لك فقط): <strong id="host-answer" style="color: #4ade80; font-size: 1.25rem;">-</strong>
+            </div>
+            <div class="flex-row" style="margin-bottom: 10px; align-items: center;">
+                <label for="answer-lock-live" style="font-size: 0.95rem;">نافذة الـ 10 ثوانٍ:</label>
+                <select id="answer-lock-live" class="select-field" style="width: auto; margin: 0; padding: 8px 12px;" onchange="setAnswerLock(this.value)">
+                    <option value="strict">قفل صارم</option>
+                    <option value="warn">تنبيه فقط</option>
+                </select>
             </div>
             <div class="flex-row" id="judge-row" style="display: none; margin-bottom: 10px;">
                 <button class="btn btn-green" onclick="judgeAnswer(true)">✅ إجابة صحيحة</button>
@@ -1075,10 +1089,26 @@ function colorSelectedCell(color) {
    ✅ colours the cell for the buzzing player's team (+10, win check runs),
    ❌ re-opens the buzzer so the other team can try the same question. */
 function judgeAnswer(correct) {
-    if (!isHost || !gameState.buzzedPlayer || gameState.selectedIdx === null || gameState.winner || gameState.timerExpired) return;
+    const late = canLateJudge() && !gameState.buzzedPlayer;
+    const subject = gameState.buzzedPlayer || (late ? gameState.lateJudge : null);
+    if (!isHost || !subject || gameState.selectedIdx === null || gameState.winner) return;
+    if (gameState.timerExpired && !late) return;
     if (correct) {
         playCheerSound();
-        colorSelectedCell(gameState.buzzedPlayer.team);
+        gameState._judgeColor = true;
+        gameState.optionClicksLocked = false;
+        colorSelectedCell(subject.team);
+        gameState._judgeColor = false;
+        gameState.lateJudge = null;
+    } else if (late) {
+        playTimeUpSound();
+        const nm = subject.name;
+        const tm = subject.team;
+        gameState.lateJudge = null;
+        gameState.lastMove = '❌ إجابة خاطئة من ' + nm + ' (' + (tm === 'green' ? 'الفريق الأخضر' : 'الفريق البرتقالي') + ') — الجرس مفتوح للفريق الآخر';
+        addEvent('إجابة خاطئة من ' + nm);
+        renderUI();
+        broadcastState();
     } else {
         playTimeUpSound();
         const nm = gameState.buzzedPlayer.name;
@@ -1107,7 +1137,7 @@ function judgeAnswer(correct) {
    questions without options). A tap is only possible after buzzing, and buzzing
    still requires the host to have opened the buzzer. */
 function applyOptionAnswer(choice) {
-    if (!isHost || !gameState.buzzedPlayer || gameState.selectedIdx === null || gameState.winner || gameState.timerExpired) return;
+    if (!isHost || !gameState.buzzedPlayer || gameState.selectedIdx === null || gameState.winner || gameState.timerExpired || gameState.optionClicksLocked) return;
     if (!gameState.questionOptions || !gameState.questionOptions.length) return;
     const team = gameState.buzzedPlayer.team;
     const nm = gameState.buzzedPlayer.name;
@@ -1132,7 +1162,7 @@ function applyOptionAnswer(choice) {
 }
 
 function submitOptionAnswer(opt) {
-    if (!gameState.buzzedPlayer || gameState.selectedIdx === null || gameState.winner || gameState.timerExpired) return;
+    if (gameState.optionClicksLocked || !gameState.buzzedPlayer || gameState.selectedIdx === null || gameState.winner || gameState.timerExpired) return;
     const myName = playerInfo.name || '';
     if (!myName || gameState.buzzedPlayer.name !== myName) return;
     if (isHost) { applyOptionAnswer(opt); return; }
@@ -1523,10 +1553,11 @@ Object.assign(gameState, {
     phase: 'lobby', stageIndex: 0, turn: 'green', turnSeconds: 90,
     paused: null, lastMove: '', questionOptions: null, questionType: '',
     questionHint: '', hintsUsed: {}, roster: [],
-    settings: { mode: '1v1', stage: 'easy', timer: 90, hostPlay: false, hostTeam: 'green', progression: 'stages' },
+    settings: { mode: '1v1', stage: 'easy', timer: 90, hostPlay: false, hostTeam: 'green', progression: 'stages', answerLock: 'strict' },
     bankStats: { used: 0, total: 0, version: '' },
     stageWinner: null, solo: false, roomCodeShort: '', winningPath: [],
-    turnTimeLeftAtBuzz: 0, buzzedOutTeams: {}, optionsRevealed: false
+    turnTimeLeftAtBuzz: 0, buzzedOutTeams: {}, optionsRevealed: false,
+    lateJudge: null, optionClicksLocked: false
 });
 
 const CONN_MAX_ATTEMPTS = 3;
@@ -1592,7 +1623,8 @@ function initHost() {
         progression: (document.getElementById('progression-select') || {}).value || 'stages',
         timer: parseInt(((document.getElementById('timer-select') || {}).value || '90'), 10),
         hostPlay: !!((document.getElementById('host-play-check') || {}).checked),
-        hostTeam: (document.getElementById('host-team-select') || {}).value || 'green'
+        hostTeam: (document.getElementById('host-team-select') || {}).value || 'green',
+        answerLock: ((document.getElementById('answer-lock-select') || {}).value === 'warn') ? 'warn' : 'strict'
     };
     gameState.turnSeconds = gameState.settings.timer;
     gameState.stageIndex = STAGE_KEYS.indexOf(gameState.settings.stage);
@@ -1652,6 +1684,7 @@ function tryCreateHost() {
         roomCodeFull = id;
         gameState.roomCodeShort = id.replace(/^huroof-/, '');
         setConnectionStatus('أنت مقدم المسابقة • الغرفة جاهزة');
+        startHeartbeat();
         const dr = document.getElementById('display-room-code');
         if (dr) dr.textContent = gameState.roomCodeShort;
         showRoomLobby();
@@ -1659,27 +1692,11 @@ function tryCreateHost() {
     });
     p.on('connection', (conn) => {
         if (!connections.includes(conn)) connections.push(conn);
+        conn.lastHeard = Date.now();
+        armSnapshot(conn);
         conn.on('error', () => { setConnectionStatus('يوجد خلل باتصال أحد اللاعبين'); });
         conn.on('data', (data) => handleHostReceive(conn, data));
-        conn.on('close', () => {
-            const wasPlayer = conn.playerName;
-            connections = connections.filter(c => c !== conn);
-            if (wasPlayer) {
-                gameState.roster = (gameState.roster || []).filter(r => r.peerId !== conn.peer);
-                if (gameState.phase === 'playing') {
-                    gameState.paused = { name: wasPlayer };
-                    renderUI();
-                    broadcastState();
-                } else {
-                    renderRoomLobby();
-                    updateConnectedPlayersList();
-                    broadcastState();
-                }
-            } else {
-                updateConnectedPlayersList();
-                broadcastState();
-            }
-        });
+        conn.on('close', () => { onJoinedConnClosed(conn); });
     });
     p.on('error', (err) => {
         if (settled) return;
@@ -1758,6 +1775,8 @@ function tryJoin(code, customName, team) {
             if (ls) ls.textContent = finalMsg;
             setConnectionStatus(finalMsg);
             if (rb) rb.style.display = 'inline-flex';
+            showReconnect(true);
+            maybeTakeover();
         }
     };
     joinAttempt.timer = setTimeout(() => fail('انتهت المهلة أثناء الاتصال بالغرفة.'), CONN_JOIN_TIMEOUT_MS);
@@ -1771,6 +1790,9 @@ function tryJoin(code, customName, team) {
             joinAttempt.timer = null;
             joinInitializing = false;
             joinAttempt.n = 0;
+            lastHeard = Date.now();
+            startHeartbeat();
+            showReconnect(false);
             setConnectionStatus('متصل بالمقدم');
             showRoomLobby();
             updatePlayerBadge();
@@ -1785,9 +1807,11 @@ function tryJoin(code, customName, team) {
             if (b) { b.style.display = 'block'; b.textContent = '⚠️ انقطع الاتصال بالمقدم'; }
             const bb = document.getElementById('buzzer-btn');
             if (bb) bb.disabled = true;
-            maybeTakeover();
+            onPlayerLinkDead();
         });
         conn.on('data', (data) => {
+            lastHeard = Date.now();
+            if (absorbNetMessage(data)) return;
             if (data.type === 'ASSIGNED_INFO') {
                 playerInfo.name = data.name;
                 playerInfo.team = data.team;
@@ -1869,7 +1893,8 @@ function broadcastState() {
         settings: gameState.settings || {},
         roomCodeShort: gameState.roomCodeShort || '',
         bankStats: gameState.bankStats || { used: 0, total: 0, version: '' },
-        scores: gameState.scores
+        scores: gameState.scores,
+        optionClicksLocked: !!gameState.optionClicksLocked
     };
     connections.forEach(conn => {
         if (conn.open) {
@@ -1881,6 +1906,12 @@ function broadcastState() {
 /* ---------- handleHostReceive (rewritten): roster + READY/REACTION/PASS/HINT/LEAVE ---------- */
 function handleHostReceive(conn, data) {
     if (!data || typeof data.type !== 'string') return;
+    conn.lastHeard = Date.now();
+    if (data.type === 'PING') {
+        if (conn.open) { try { conn.send({ type: 'PONG' }); } catch (e) {} }
+        return;
+    }
+    if (data.type === 'PONG') return;
     if (data.type === 'JOIN') {
         if (data.team !== 'green' && data.team !== 'orange') { try { conn.close(); } catch (e) {} return; }
         let assignedName = typeof data.name === 'string' ? data.name.trim().slice(0, 30) : '';
@@ -1891,6 +1922,13 @@ function handleHostReceive(conn, data) {
         }
         conn.playerName = assignedName;
         conn.playerTeam = data.team;
+        conn.joined = true;
+        if (gameState.phase === 'playing' && gameState.paused) {
+            const paused = gameState.paused;
+            const sameId = paused.peerId && conn.peer && paused.peerId === conn.peer;
+            const sameName = paused.name && assignedName && paused.name === assignedName;
+            if (sameId || sameName) { gameState.paused = null; renderUI(); }
+        }
         const existing = (gameState.roster || []).find(r => r.peerId === conn.peer || (assignedName && r.name === assignedName));
         if (!existing) {
             gameState.roster.push({ name: assignedName, team: data.team, ready: gameState.phase === 'playing', isHost: false, peerId: conn.peer });
@@ -1909,6 +1947,7 @@ function handleHostReceive(conn, data) {
         renderRoomLobby();
         broadcastState();
     } else if (data.type === 'SWITCH_TEAM') {
+        if (gameState.phase === 'playing') return;
         if (data.team !== 'green' && data.team !== 'orange') return;
         conn.playerTeam = data.team;
         const entry = (gameState.roster || []).find(r => r.peerId === conn.peer);
@@ -1956,7 +1995,7 @@ function handleHostReceive(conn, data) {
     } else if (data.type === 'PASS') {
         if (conn.playerTeam === gameState.turn) doPassTurn();
     } else if (data.type === 'HINT') {
-        applyHint(conn.playerName || 'لاعب');
+        applyHint(conn.playerName || 'لاعب', conn);
     } else if (data.type === 'LEAVE') {
         // Fix 2026-11-09: a deliberate leave mid-game used to remove the player
         // silently — no message, and a stale buzz stayed on screen. Announce it
@@ -2064,7 +2103,7 @@ function renderRoomLobby() {
     const sum = document.getElementById('lobby-settings-summary');
     if (sum) {
         const s = gameState.settings || {};
-        sum.textContent = 'الوضع: ' + (s.mode === '2v2' ? '4 لاعبين (2 ضد 2)' : 'لاعبان (1 ضد 1)') + ' • المرحلة: ' + (STAGE_NAMES[s.stage] || 'سهل') + ' • المؤقّت: ' + (s.timer === 0 ? 'بدون مؤقّت' : (s.timer || 60) + ' ثانية') + ' • التقدم: ' + (s.progression === 'single' ? 'جولة واحدة' : 'مراحل متدرجة');
+        sum.textContent = 'الوضع: ' + (s.mode === '2v2' ? '4 لاعبين (2 ضد 2)' : 'لاعبان (1 ضد 1)') + ' • المرحلة: ' + (STAGE_NAMES[s.stage] || 'سهل') + ' • المؤقّت: ' + (s.timer === 0 ? 'بدون مؤقّت' : (s.timer || 60) + ' ثانية') + ' • نافذة الإجابة: ' + (s.answerLock === 'warn' ? 'تنبيه فقط' : 'قفل صارم') + ' • التقدم: ' + (s.progression === 'single' ? 'جولة واحدة' : 'مراحل متدرجة');
     }
     const startBtn = document.getElementById('start-game-btn');
     if (startBtn) startBtn.style.display = isHost ? 'block' : 'none';
@@ -2143,6 +2182,7 @@ function leaveRoom() {
     peer = null;
     hostConn = null;
     connections = [];
+    stopHeartbeat();
     isHost = false;
     hostInitializing = false;
     joinInitializing = false;
@@ -2195,7 +2235,8 @@ function startSinglePlayer() {
         progression: (document.getElementById('progression-select') || {}).value || 'stages',
         timer: parseInt(((document.getElementById('timer-select') || {}).value || '90'), 10),
         hostPlay: true,
-        hostTeam: 'green'
+        hostTeam: 'green',
+        answerLock: ((document.getElementById('answer-lock-select') || {}).value === 'warn') ? 'warn' : 'strict'
     };
     gameState.turnSeconds = gameState.settings.timer;
     gameState.stageIndex = STAGE_KEYS.indexOf(gameState.settings.stage);
@@ -2627,7 +2668,7 @@ function useHint() {
     }
 }
 
-function applyHint(name) {
+function applyHint(name, fromConn) {
     gameState.hintsUsed = gameState.hintsUsed || {};
     gameState.hintsUsed[name] = (gameState.hintsUsed[name] || 0) + 1;
     let hintText = gameState.questionHint || '';
@@ -2639,7 +2680,12 @@ function applyHint(name) {
             hintText = 'لا يوجد تلميح لهذا السؤال';
         }
     }
-    gameState.lastMove = '💡 تلميح لـ ' + name + ': ' + hintText + ' (بقي ' + Math.max(0, 3 - gameState.hintsUsed[name]) + ' من 3)';
+    gameState.lastMove = '💡 تم إرسال تلميح خاص';
+    if (fromConn && fromConn.open) {
+        try { fromConn.send({ type: 'HINT_TEXT', hint: hintText }); } catch (e) {}
+    } else if (isHost) {
+        showPrivateHint(hintText);
+    }
     renderUI();
     broadcastState();
 }
@@ -2662,6 +2708,8 @@ function doPassTurn() {
     gameState.selectedIdx = null;
     gameState.questionOptions = null;
     gameState.questionHint = '';
+    gameState.lateJudge = null;
+    gameState.optionClicksLocked = false;
     renderUI();
     broadcastState();
 }
@@ -2770,7 +2818,7 @@ function renderExtraUI() {
         // and the host judges with ✅/❌.
         if (opts && opts.length && (gameState.optionsRevealed || gameState.solo)) {
             const myName = playerInfo.name || '';
-            const canTap = !!gameState.buzzedPlayer && !!myName && gameState.buzzedPlayer.name === myName && !gameState.timerExpired;
+            const canTap = !!gameState.buzzedPlayer && !!myName && gameState.buzzedPlayer.name === myName && !gameState.timerExpired && !gameState.optionClicksLocked;
             opts.forEach((opt) => {
                 const b = document.createElement('button');
                 b.className = 'opt-btn';
@@ -2786,7 +2834,7 @@ function renderExtraUI() {
         }
     }
     const jr = document.getElementById('judge-row');
-    if (jr) jr.style.display = (isHost && gameState.buzzedPlayer && gameState.selectedIdx !== null && !gameState.winner) ? 'flex' : 'none';
+    if (jr) jr.style.display = (isHost && gameState.selectedIdx !== null && !gameState.winner && (gameState.buzzedPlayer || canLateJudge())) ? 'flex' : 'none';
     // (2026-11-13) Reveal-options help button: host only, multiplayer only
     // (solo always shows its options), while a question is live and the
     // options are still hidden.
@@ -2823,11 +2871,17 @@ function renderExtraUI() {
     if (hib) hib.style.display = (isHost && !gameState.solo && gameState.phase !== 'playing') ? 'block' : 'none';
     const lm = document.getElementById('last-move');
     if (lm) lm.textContent = gameState.lastMove || '—';
+    if (renderExtraUI._q !== gameState.questionText) {
+        if (renderExtraUI._q !== undefined && renderExtraUI._q !== null) showPrivateHint('');
+        renderExtraUI._q = gameState.questionText;
+    }
+    const al = document.getElementById('answer-lock-live');
+    if (al && document.activeElement !== al) al.value = (gameState.settings && gameState.settings.answerLock === 'warn') ? 'warn' : 'strict';
     const lvl = document.getElementById('current-level-badge');
     if (lvl) lvl.textContent = 'المرحلة: ' + (STAGE_NAMES[STAGE_KEYS[gameState.stageIndex]] || 'سهل') + ' • ' + (LEVEL_NAMES[gameState.ageLevel] || 'جميع الأعمار');
     const pb = document.getElementById('pause-banner');
     if (pb) {
-        if (gameState.paused) {
+        if (gameState.paused && gameState.paused.joined !== false && gameState.paused.name) {
             pb.style.display = 'block';
             pb.innerHTML = '';
             const t = document.createElement('div');
@@ -2837,18 +2891,13 @@ function renderExtraUI() {
                 const row = document.createElement('div');
                 row.className = 'flex-row';
                 row.style.marginTop = '10px';
-                const b1 = document.createElement('button');
-                b1.className = 'btn btn-primary';
-                b1.textContent = 'انتظار';
-                b1.type = 'button';
-                const b2 = document.createElement('button');
-                b2.className = 'btn btn-gray';
-                b2.textContent = 'أكمل بدونه';
-                b2.type = 'button';
+                const bResume = document.createElement('button');
+                bResume.className = 'btn btn-primary';
+                bResume.textContent = 'استئناف رغم الانقطاع';
+                bResume.type = 'button';
                 const nm = gameState.paused.name;
-                b2.onclick = () => continueWithout(nm);
-                row.appendChild(b1);
-                row.appendChild(b2);
+                bResume.onclick = () => continueWithout(nm);
+                row.appendChild(bResume);
                 pb.appendChild(row);
             }
         } else {
@@ -3128,6 +3177,8 @@ function changeQuestion() {
     gameState.buzzedOutTeams = {};
     gameState.turnTimeLeftAtBuzz = 0;
     gameState.optionsRevealed = false;
+    gameState.lateJudge = null;
+    gameState.optionClicksLocked = false;
     addEvent('تم الانتقال إلى سؤال آخر');
     loadQuestionForSelected();
     renderUI();
@@ -3202,6 +3253,8 @@ undoLastMove = function () {
 /* ---------- shared player-side STATE handler (also used on rejoin) ---------- */
 function handlePlayerData(data) {
     if (!data) return;
+    lastHeard = Date.now();
+    if (absorbNetMessage(data)) return;
     if (data.type === 'ASSIGNED_INFO') {
         playerInfo.name = data.name;
         playerInfo.team = data.team;
@@ -3294,6 +3347,9 @@ function rejoinAsPlayer(roomId, cb) {
             maybeTakeover();
         });
         conn.send({ type: 'JOIN', name: playerInfo.name || '', team: playerInfo.team || 'green' });
+        lastHeard = Date.now();
+        startHeartbeat();
+        showReconnect(false);
         finish(true);
     });
     conn.on('error', () => { clearTimeout(to); finish(false); });
@@ -3322,6 +3378,8 @@ function claimRoom(roomId, onFail) {
         connections = [];
         isHost = true;
         hostInitializing = false;
+        startHeartbeat();
+        showReconnect(false);
         roomCodeFull = id;
         gameState.roomCodeShort = id.replace(/^huroof-/, '');
         gameState.roster = (gameState.roster || []).filter(r => !r.isHost);
@@ -3366,27 +3424,11 @@ function claimRoom(roomId, onFail) {
 
 function onHostConnection(conn) {
     if (!connections.includes(conn)) connections.push(conn);
+    conn.lastHeard = Date.now();
+    armSnapshot(conn);
     conn.on('error', () => { setConnectionStatus('يوجد خلل باتصال أحد اللاعبين'); });
     conn.on('data', (data) => handleHostReceive(conn, data));
-    conn.on('close', () => {
-        const wasPlayer = conn.playerName;
-        connections = connections.filter(c => c !== conn);
-        if (wasPlayer) {
-            gameState.roster = (gameState.roster || []).filter(r => r.peerId !== conn.peer);
-            if (gameState.phase === 'playing') {
-                gameState.paused = { name: wasPlayer };
-                renderUI();
-                broadcastState();
-            } else {
-                renderRoomLobby();
-                updateConnectedPlayersList();
-                broadcastState();
-            }
-        } else {
-            updateConnectedPlayersList();
-            broadcastState();
-        }
-    });
+    conn.on('close', () => { onJoinedConnClosed(conn); });
 }
 
 /* ---------- TV view: read-only, zero buttons/inputs, live STATE updates ---------- */
@@ -3450,8 +3492,12 @@ function tvConnect(roomId) {
             settled = true;
             clearTimeout(to);
             tvStatus('متصل • الغرفة ' + roomId.replace(/^huroof-/, ''));
+            lastHeard = Date.now();
+            startHeartbeat();
         });
         conn.on('data', (data) => {
+            lastHeard = Date.now();
+            if (absorbNetMessage(data)) return;
             if (data.type === 'STATE' && data.state && Array.isArray(data.state.grid) && data.state.grid.length === 25) {
                 gameState = { ...gameState, ...data.state };
                 renderTv();
@@ -3463,6 +3509,7 @@ function tvConnect(roomId) {
             if (!settled) { settled = true; clearTimeout(to); tvStatus('تعذّر الاتصال — إعادة المحاولة…'); schedule(3000); }
         });
         conn.on('close', () => {
+            stopHeartbeat();
             tvStatus('انقطع الاتصال — إعادة المحاولة…');
             try { p.destroy(); } catch (e) {}
             schedule(3000);
@@ -3592,6 +3639,8 @@ startHostTimer = function () {
     // remaining time (see below) — only when no time is left, or both teams
     // already had a chance, does the turn auto-pass (doPassTurn).
     stopHostTimer();
+    gameState.lateJudge = null;
+    gameState.optionClicksLocked = false;
     MAX_TIMER_SECONDS = 10;
     gameState.timeLeft = 10;
     gameState.timerExpired = false;
@@ -3613,7 +3662,8 @@ startHostTimer = function () {
             // time left from the turn (turn time at the buzz minus the 10s).
             // Only when no time is left, or both teams already had a chance,
             // does the turn pass and the question go away.
-            const outTeam = gameState.buzzedPlayer ? gameState.buzzedPlayer.team : null;
+            const expiredBuzz = gameState.buzzedPlayer ? { name: gameState.buzzedPlayer.name, team: gameState.buzzedPlayer.team } : null;
+            const outTeam = expiredBuzz ? expiredBuzz.team : null;
             if (outTeam) {
                 if (!gameState.buzzedOutTeams) gameState.buzzedOutTeams = {};
                 gameState.buzzedOutTeams[outTeam] = true;
@@ -3634,6 +3684,8 @@ startHostTimer = function () {
                 gameState.buzzedPlayer = null;
                 gameState.timerExpired = false;
                 gameState.buzzerLocked = false;
+                gameState.optionClicksLocked = true;
+                gameState.lateJudge = (gameState.settings && gameState.settings.answerLock === 'warn' && expiredBuzz) ? expiredBuzz : null;
                 gameState.lastMove = '⏰ انتهى وقت الإجابة — الدور للفريق ' + (otherTeam === 'green' ? 'الأخضر 🟢' : 'البرتقالي 🟠') + ' بباقي الوقت (' + remaining + ' ث)';
                 startTurnTimer(remaining);
             }
@@ -3649,6 +3701,8 @@ const _bSelectCell = selectCell;
 selectCell = function (idx) {
     _bSelectCell(idx);
     if (gameState.selectedIdx === idx && isHost && !gameState.winner && !gameState.stageWinner) {
+        gameState.lateJudge = null;
+        gameState.optionClicksLocked = false;
         // Feature 1 (2026-11-11): the buzzer stays LOCKED when a cell is picked
         // — the host reads the question first, then opens it with openBuzzer().
         // The turn timer starts at the unlock, not at the pick.
@@ -3675,7 +3729,8 @@ colorSelectedCell = function (color) {
     // the coloured team not timed-out on this question. 'neutral' (reset) is
     // always allowed — it is a correction, not a score.
     if ((color === 'green' || color === 'orange')) {
-        if (!gameState.buzzedPlayer || gameState.timerExpired || (gameState.buzzedOutTeams && gameState.buzzedOutTeams[color])) return;
+        const lateOk = !!(gameState._judgeColor && canLateJudge() && gameState.lateJudge && gameState.lateJudge.team === color);
+        if (!lateOk && (!gameState.buzzedPlayer || gameState.timerExpired || (gameState.buzzedOutTeams && gameState.buzzedOutTeams[color]))) return;
     }
     const idx = gameState.selectedIdx;
     const before = gameState.grid[idx] ? gameState.grid[idx].owner : null;
@@ -3714,6 +3769,176 @@ renderUI = function () {
     _renderUI3();
     renderTurnTimerUI();
 };
+
+let lastHeard = 0;
+let hbTimer = null;
+let linkDeadTimer = null;
+
+function canLateJudge() {
+    if (!gameState.settings || gameState.settings.answerLock !== 'warn') return false;
+    if (!gameState.lateJudge || gameState.selectedIdx === null || gameState.winner) return false;
+    if (gameState.buzzedPlayer && gameState.buzzedPlayer.team !== gameState.lateJudge.team) return false;
+    return true;
+}
+
+function setAnswerLock(mode) {
+    if (!isHost) return;
+    if (!gameState.settings) gameState.settings = {};
+    gameState.settings.answerLock = mode === 'warn' ? 'warn' : 'strict';
+    const lobby = document.getElementById('answer-lock-select');
+    if (lobby && lobby.value !== gameState.settings.answerLock) lobby.value = gameState.settings.answerLock;
+    broadcastState();
+}
+
+function showPrivateHint(text) {
+    const el = document.getElementById('private-hint');
+    if (!el) return;
+    if (!text) { el.style.display = 'none'; el.textContent = ''; return; }
+    el.style.display = 'block';
+    el.textContent = '💡 ' + text;
+}
+
+function showReconnect(on) {
+    const btn = document.getElementById('reconnect-btn');
+    if (btn) btn.style.display = on ? 'block' : 'none';
+}
+
+function armSnapshot(conn) {
+    if (!conn || conn._snapArmed) return;
+    conn._snapArmed = true;
+    let once = false;
+    const snap = () => {
+        if (once) return;
+        once = true;
+        conn.lastHeard = Date.now();
+        broadcastState();
+    };
+    conn.on('open', snap);
+    if (conn.open) snap();
+}
+
+function onJoinedConnClosed(conn) {
+    if (!conn || conn._closedHandled) return;
+    conn._closedHandled = true;
+    connections = connections.filter(c => c !== conn);
+    const wasPlayer = conn.playerName;
+    if (conn.joined && wasPlayer) {
+        gameState.roster = (gameState.roster || []).filter(r => r.peerId !== conn.peer);
+        const stillHere = connections.some(c => c.joined && c.playerName === wasPlayer);
+        if (gameState.phase === 'playing' && !stillHere) {
+            gameState.paused = { name: wasPlayer, peerId: conn.peer || '', joined: true };
+        } else if (stillHere && gameState.paused && (gameState.paused.peerId === conn.peer || gameState.paused.name === wasPlayer)) {
+            gameState.paused = null;
+        }
+        if (gameState.phase === 'playing') {
+            renderUI();
+            broadcastState();
+        } else {
+            renderRoomLobby();
+            updateConnectedPlayersList();
+            broadcastState();
+        }
+    } else {
+        updateConnectedPlayersList();
+        if (isHost) broadcastState();
+    }
+}
+
+function absorbNetMessage(data) {
+    if (!data) return false;
+    if (data.type === 'PING') {
+        lastHeard = Date.now();
+        if (hostConn && hostConn.open) { try { hostConn.send({ type: 'PONG' }); } catch (e) {} }
+        return true;
+    }
+    if (data.type === 'PONG') {
+        lastHeard = Date.now();
+        return true;
+    }
+    if (data.type === 'HINT_TEXT') {
+        if (!document.body.classList.contains('tv-mode')) showPrivateHint(typeof data.hint === 'string' ? data.hint : '');
+        return true;
+    }
+    return false;
+}
+
+function startHeartbeat() {
+    if (hbTimer) clearInterval(hbTimer);
+    if (!lastHeard) lastHeard = Date.now();
+    hbTimer = setInterval(heartbeatTick, 5000);
+}
+
+function stopHeartbeat() {
+    if (hbTimer) { clearInterval(hbTimer); hbTimer = null; }
+}
+
+function heartbeatTick() {
+    const now = Date.now();
+    if (isHost) {
+        connections.slice().forEach((conn) => {
+            if (!conn || conn._closedHandled) return;
+            if (conn.open) { try { conn.send({ type: 'PING' }); } catch (e) {} }
+            if (conn.lastHeard && now - conn.lastHeard > 15000) {
+                try { conn.close(); } catch (e) {}
+                onJoinedConnClosed(conn);
+            }
+        });
+        return;
+    }
+    if (!hostConn) return;
+    if (hostConn.open) { try { hostConn.send({ type: 'PING' }); } catch (e) {} }
+    if (lastHeard && now - lastHeard > 15000) {
+        lastHeard = Date.now();
+        const dying = hostConn;
+        if (!document.body.classList.contains('tv-mode')) hostConn = null;
+        try { if (dying) dying.close(); } catch (e) {}
+        if (!document.body.classList.contains('tv-mode')) onPlayerLinkDead();
+    }
+}
+
+function onPlayerLinkDead() {
+    if (isHost || gameState.solo || document.body.classList.contains('tv-mode')) return;
+    showReconnect(true);
+    setConnectionStatus('انقطع الاتصال — جارٍ إعادة الاتصال…');
+    const b = document.getElementById('conn-banner');
+    if (b) { b.style.display = 'block'; b.textContent = '⚠️ انقطع الاتصال'; }
+    if (linkDeadTimer || joinInitializing) return;
+    linkDeadTimer = setTimeout(() => {
+        linkDeadTimer = null;
+        if (isHost || joinInitializing || (hostConn && hostConn.open)) {
+            if (hostConn && hostConn.open) showReconnect(false);
+            return;
+        }
+        reconnectPlayer();
+    }, 700);
+}
+
+function reconnectPlayer() {
+    if (isHost || gameState.solo || document.body.classList.contains('tv-mode')) return;
+    const team = (playerInfo && playerInfo.team) || lastJoinTeam || 'green';
+    const name = (playerInfo && playerInfo.name) || '';
+    const code = currentRoomId();
+    if (!code) return;
+    showReconnect(true);
+    if (typeof takeover !== 'undefined' && takeover) {
+        takeover.active = false;
+        if (takeover.timer) { clearTimeout(takeover.timer); takeover.timer = null; }
+    }
+    if (joinAttempt.timer) { clearTimeout(joinAttempt.timer); joinAttempt.timer = null; }
+    joinInitializing = true;
+    const dying = hostConn;
+    hostConn = null;
+    try { if (dying) dying.close(); } catch (e) {}
+    try { if (peer && !peer.destroyed) peer.destroy(); } catch (e) {}
+    peer = null;
+    joinAttempt.n = 0;
+    joinInitializing = false;
+    lastJoinTeam = team;
+    if (playerInfo) playerInfo.team = team;
+    const input = document.getElementById('room-code-input');
+    if (input && !input.value) input.value = gameState.roomCodeShort || String(code).replace(/^huroof-/, '');
+    tryJoin(code, name, team);
+}
 </script>
 </body>
 </html>
