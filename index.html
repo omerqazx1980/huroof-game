@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>مسابقة الحروف</title>
     <!-- PeerJS 1.5.2 vendored INLINE (same code as https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js) -->
     <!-- Inlined because the unpkg CDN fails to load in the in-app/sandbox browser (net::ERR_TUNNEL_CONNECTION_FAILED), -->
@@ -159,9 +159,13 @@
         body.tv-mode { padding: 10px; }
         body.tv-mode h1 { font-size: 2.6rem; }
         body.tv-mode .screen { max-width: 1600px; }
-        body.tv-mode .hex-cell { width: 110px; height: 126px; font-size: 2.6rem; }
-        body.tv-mode .hex-row { margin-bottom: -26px; gap: 10px; }
-        body.tv-mode .hex-row.odd { transform: translateX(60px); }
+        /* (2026-11-28) Audit L-17: TV cells scale with the viewport instead
+           of fixed pixels (tiny on 4K). Offsets stay proportional so the
+           honeycomb keeps its shape at any size. */
+        body.tv-mode { --tv-cell-w: clamp(64px, min(9vw, 13vh), 200px); --tv-cell-h: calc(var(--tv-cell-w) * 1.145); }
+        body.tv-mode .hex-cell { width: var(--tv-cell-w); height: var(--tv-cell-h); font-size: calc(var(--tv-cell-w) * 0.36); }
+        body.tv-mode .hex-row { margin-bottom: calc(var(--tv-cell-h) * -0.21); gap: 10px; }
+        body.tv-mode .hex-row.odd { transform: translateX(calc((var(--tv-cell-w) + 10px) / 2)); }
         body.tv-mode .score-card { font-size: 2rem; padding: 20px; }
         body.tv-mode #turn-bar { font-size: 2rem; }
         body.tv-mode #current-question { font-size: 2.2rem; }
@@ -212,7 +216,7 @@
                 <div class="lobby-row">
                     <div>
                         <label class="field-label">المستوى العمري:</label>
-                        <select id="initial-level-select" class="select-field">
+                        <select id="initial-level-select" class="select-field" onchange="syncStageWithAge(this.value)">
                             <option value="15-20" selected>15 - 20 سنة (شباب)</option>
                             <option value="20-25">20 - 25 سنة (جامعيين)</option>
                             <option value="25-50">25 - 50 سنة (محترفين)</option>
@@ -271,7 +275,7 @@
                         </select>
                     </div>
                 </div>
-                <button class="btn btn-primary" style="width: 100%; margin-top: 6px; padding: 9px; font-size: 0.95rem;" onclick="initHost()">
+                <button id="create-room-btn" class="btn btn-primary" style="width: 100%; margin-top: 6px; padding: 9px; font-size: 0.95rem;" onclick="initHost()" disabled>
                     إنشاء غرفة جديدة (مقدم المسابقة)
                 </button>
                 <button class="btn btn-gray" style="width: 100%; margin-top: 6px; margin-bottom: 6px; padding: 9px; font-size: 0.95rem;" onclick="startSinglePlayer()">
@@ -968,6 +972,14 @@ function initHost() {
 
 function changeLevel(newLevel) {
     if (!isHost || !LEVEL_NAMES[newLevel]) return;
+    // (2026-11-28) Audit H-1: changing the age level now really changes the
+    // difficulty — it moves the stage, so it can no longer be used as a free
+    // same-stage re-draw of a hard question.
+    const st = AGE_TO_STAGE[newLevel];
+    if (st) {
+        gameState.stageIndex = STAGE_KEYS.indexOf(st);
+        gameState.settings.stage = st;
+    }
     stopHostTimer();
     gameState.buzzedPlayer = null;
     gameState.timeLeft = 0;
@@ -1250,6 +1262,9 @@ function revealOptions() {
     gameState.timerExpired = false;
     gameState.buzzedOutTeams = {};
     gameState.buzzerLocked = false;
+    // (2026-11-28) Audit H-5: revealing the options as help must also unlock
+    // them — after a handover they stayed disabled and the help did nothing.
+    gameState.optionClicksLocked = false;
     gameState.lastMove = '🆘 أظهر المقدم الخيارات كمساعدة — اضغط الجرس واختر إجابة';
     addEvent('أظهر المقدم الخيارات كمساعدة');
     startTurnTimer();
@@ -1293,6 +1308,7 @@ function resetBoard() {
     moveHistory = [];
     eventHistory = [];
     gameState.scores = { green: 0, orange: 0 };
+    gameState.turn = 'green'; // (2026-11-28) Audit L-15: a new round starts with green.
     manualScoreDelta.green = 0; manualScoreDelta.orange = 0;
     addEvent('بدأت جولة جديدة');
     renderUI();
@@ -1546,22 +1562,35 @@ function playBuzzSound() {
     playTickSound(540, 0.35);
 }
 
+// (2026-11-28) Audit H-4: one shared AudioContext for all sounds. Before,
+// every beep created (and, for cheer/pop, never closed) its own context —
+// Chrome caps at 6, so sounds died after a few correct answers.
+let sharedAudioCtx = null;
+function getAudioCtx() {
+    try {
+        if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+            sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (sharedAudioCtx.state === 'suspended') sharedAudioCtx.resume().catch(() => {});
+        return sharedAudioCtx;
+    } catch (e) { return null; }
+}
+
 function playTickSound(freq, duration) {
     try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = getAudioCtx(); if (!ctx) return;
         const osc = ctx.createOscillator();
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(freq, ctx.currentTime);
         osc.connect(ctx.destination);
         osc.start();
         osc.stop(ctx.currentTime + duration);
-        osc.onended = () => ctx.close().catch(() => {});
     } catch (e) {}
 }
 
 function playTimeUpSound() {
     try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = getAudioCtx(); if (!ctx) return;
         const osc = ctx.createOscillator();
         osc.type = 'sawtooth';
         osc.frequency.setValueAtTime(220, ctx.currentTime);
@@ -1569,12 +1598,18 @@ function playTimeUpSound() {
         osc.connect(ctx.destination);
         osc.start();
         osc.stop(ctx.currentTime + 0.5);
-        osc.onended = () => ctx.close().catch(() => {});
     } catch (e) {}
 }
 
 window.addEventListener('beforeunload', () => {
     stopHostTimer();
+    try { if (peer && !peer.destroyed) peer.destroy(); } catch (e) {}
+});
+
+// (2026-11-28) Audit L-4: beforeunload is unreliable on iOS — pagehide fires there.
+window.addEventListener('pagehide', () => {
+    stopHostTimer();
+    try { if (sharedAudioCtx) sharedAudioCtx.close(); } catch (e) {}
     try { if (peer && !peer.destroyed) peer.destroy(); } catch (e) {}
 });
 
@@ -1599,6 +1634,17 @@ const CONN_MAX_ATTEMPTS = 3;
 const CONN_HOST_TIMEOUT_MS = 12000;
 const CONN_JOIN_TIMEOUT_MS = 10000;
 const STAGE_KEYS = ['medium', 'hard', 'expert'];
+// (2026-11-28) Audit H-1: the age level used to be badge-only — it never
+// affected question selection. Now it IS the difficulty: each age maps to
+// the stage it plays at, in the lobby and live.
+const AGE_TO_STAGE = { '15-20': 'medium', '20-25': 'hard', '25-50': 'expert' };
+
+function syncStageWithAge(age) {
+    const st = AGE_TO_STAGE[age];
+    if (!st) return;
+    const ss = document.getElementById('stage-select');
+    if (ss) ss.value = st;
+}
 const STAGE_NAMES = { medium: 'متوسط', hard: 'صعب', expert: 'خبير' };
 let hostAttempt = { n: 0, timer: null };
 let joinAttempt = { n: 0, timer: null };
@@ -1609,9 +1655,17 @@ let soundOn = true;
 try { soundOn = localStorage.getItem('huroof-sound') !== 'off'; } catch (e) {}
 
 function genRoomCode4() {
+    // (2026-11-28) Audit L-8: room codes from crypto randomness, not
+    // Math.random (predictable).
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
     let s = '';
-    for (let i = 0; i < 4; i++) s += chars[Math.floor(Math.random() * chars.length)];
+    if (window.crypto && window.crypto.getRandomValues) {
+        const rnd = new Uint32Array(4);
+        window.crypto.getRandomValues(rnd);
+        for (let i = 0; i < 4; i++) s += chars[rnd[i] % chars.length];
+    } else {
+        for (let i = 0; i < 4; i++) s += chars[Math.floor(Math.random() * chars.length)];
+    }
     return s;
 }
 
@@ -1645,7 +1699,6 @@ function initHost() {
     if (isHost || hostInitializing) return;
     if (typeof Peer === 'undefined') {
         setConnectionStatus('تعذّر تحميل مكتبة الاتصال (PeerJS). تحقق من الإنترنت وأعد تحميل الصفحة.');
-        alert('تعذّر تحميل مكتبة الاتصال (PeerJS). تحقق من الإنترنت وأعد تحميل الصفحة.');
         return;
     }
     const initLevel = document.getElementById('initial-level-select').value;
@@ -1765,7 +1818,8 @@ function joinGame(team) {
     const code = normalizeRoomCode(document.getElementById('room-code-input').value.trim());
     const customName = document.getElementById('player-name-input').value.trim();
     if (!code) {
-        alert('يرجى التأكد من وجود رمز الغرفة أولاً');
+        const ls0 = document.getElementById('lobby-status');
+        if (ls0) ls0.textContent = 'يرجى التأكد من وجود رمز الغرفة أولاً';
         return;
     }
     lastJoinTeam = team;
@@ -1816,7 +1870,10 @@ function tryJoin(code, customName, team) {
     };
     joinAttempt.timer = setTimeout(() => fail('انتهت المهلة أثناء الاتصال بالغرفة.'), CONN_JOIN_TIMEOUT_MS);
     p.on('open', () => {
-        const conn = p.connect(code);
+        // (2026-11-28) Audit L-11: p.connect can throw synchronously on a bad
+        // id — route it through fail() instead of crashing the join flow.
+        let conn;
+        try { conn = p.connect(code); } catch (e) { fail('رمز الغرفة غير صالح.'); return; }
         hostConn = conn;
         conn.on('open', () => {
             if (settled) return;
@@ -1888,15 +1945,23 @@ async function copyInviteLink(teamType) {
     } else {
         url = inviteUrl(teamType === 'green' || teamType === 'orange' ? teamType : 'any');
     }
+    // (2026-11-28) Audit L-3: no blocking alert/prompt — they freeze the TV
+    // and some in-app browsers. Confirm on the button itself; if copying is
+    // unavailable, show the link in the status line.
+    const btn = document.activeElement && document.activeElement.tagName === 'BUTTON' ? document.activeElement : null;
+    const done = (label) => { if (btn) { const old = btn.textContent; btn.textContent = label; setTimeout(() => { btn.textContent = old; }, 2000); } };
     try {
         if (navigator.clipboard && window.isSecureContext) {
             await navigator.clipboard.writeText(url);
-            alert('تم نسخ رابط الدعوة:\n' + url);
+            setConnectionStatus('تم نسخ رابط الدعوة');
+            done('تم النسخ ✓');
         } else {
-            window.prompt('انسخ رابط الدعوة التالي:', url);
+            setConnectionStatus('انسخ رابط الدعوة: ' + url);
+            done('انسخ الرابط');
         }
     } catch (e) {
-        window.prompt('انسخ رابط الدعوة التالي:', url);
+        setConnectionStatus('انسخ رابط الدعوة: ' + url);
+        done('انسخ الرابط');
     }
 }
 
@@ -1962,9 +2027,16 @@ function handleHostReceive(conn, data) {
             const paused = gameState.paused;
             const sameId = paused.peerId && conn.peer && paused.peerId === conn.peer;
             const sameName = paused.name && assignedName && paused.name === assignedName;
-            if (sameId || sameName) { gameState.paused = null; renderUI(); }
+            if (sameId || sameName) { gameState.paused = null; resumeAfterPause(); renderUI(); }
         }
-        const existing = (gameState.roster || []).find(r => r.peerId === conn.peer || (assignedName && r.name === assignedName));
+        // (2026-11-28) Audit L-7: roster identity is the peer id, not the
+        // name — two different players may share a name. A same-name entry
+        // is only reused when its peer is gone (a rejoin with a fresh id).
+        let existing = (gameState.roster || []).find(r => r.peerId === conn.peer);
+        if (!existing && assignedName) {
+            const stale = (gameState.roster || []).find(r => r.name === assignedName && !(connections || []).some(c => c.peer === r.peerId && c.joined));
+            if (stale) existing = stale;
+        }
         if (!existing) {
             gameState.roster.push({ name: assignedName, team: data.team, ready: gameState.phase === 'playing', isHost: false, peerId: conn.peer });
         } else {
@@ -2189,6 +2261,15 @@ function startGame(force) {
         document.getElementById('lobby-start-hint').textContent = 'بانتظار جاهزية جميع اللاعبين…';
         return;
     }
+    // (2026-11-28) Audit M-12: a game needs at least one player in each team
+    // — starting 2-0 or 3-1 left the other team a ghost.
+    if (!force) {
+        const teams = new Set((gameState.roster || []).map(p => p.team).filter(Boolean));
+        if (teams.size < 2) {
+            document.getElementById('lobby-start-hint').textContent = 'يلزم لاعب واحد على الأقل في كل فريق للبدء';
+            return;
+        }
+    }
     gameState.phase = 'playing';
     gameState.stageIndex = STAGE_KEYS.indexOf(gameState.settings.stage || 'medium');
     if (gameState.stageIndex < 0) gameState.stageIndex = 0;
@@ -2212,6 +2293,9 @@ function startGame(force) {
 }
 
 function leaveRoom() {
+    // (2026-11-28) Audit M-9: stop the timer — a host who left mid-turn left
+    // a ghost timer firing doPassTurn/renderUI/broadcastState every second.
+    stopHostTimer();
     try { if (hostConn && hostConn.open) hostConn.send({ type: 'LEAVE' }); } catch (e) {}
     try { if (peer && !peer.destroyed) peer.destroy(); } catch (e) {}
     peer = null;
@@ -2248,6 +2332,7 @@ function rematch() {
     manualScoreDelta.green = 0; manualScoreDelta.orange = 0;
     gameState.stageIndex = STAGE_KEYS.indexOf(gameState.settings.stage || 'medium');
     if (gameState.stageIndex < 0) gameState.stageIndex = 0;
+    gameState.turn = 'green'; // (2026-11-28) Audit L-16: a rematch starts with green.
     gameState.winner = null;
     gameState.stageWinner = null;
     gameState.hintsUsed = {};
@@ -2291,10 +2376,29 @@ function startSinglePlayer() {
     renderUI();
 }
 
+// (2026-11-28) Audit H-6: resume the frozen clock when play continues after
+// a pause — a live buzz gets a fresh 10s window, a turn timer resumes with
+// the saved remainder.
+function resumeAfterPause() {
+    const left = gameState.pausedTimeLeft || 0;
+    const wasBuzz = !!gameState.pausedWasBuzz;
+    gameState.pausedTimeLeft = 0;
+    gameState.pausedWasBuzz = false;
+    if (!isHost || gameState.phase !== 'playing' || gameState.selectedIdx === null || gameState.winner || gameState.stageWinner) return;
+    if (wasBuzz && gameState.buzzedPlayer) { startHostTimer(); return; }
+    if (!gameState.buzzedPlayer && left > 0) startTurnTimer(left);
+}
+
 function continueWithout(name) {
     if (!isHost) return;
     gameState.roster = (gameState.roster || []).filter(r => r.name !== name);
+    // A departed buzzing player takes their buzz with them.
+    if (gameState.buzzedPlayer && gameState.buzzedPlayer.name === name) {
+        gameState.buzzedPlayer = null;
+        gameState.timerExpired = false;
+    }
     gameState.paused = null;
+    resumeAfterPause();
     gameState.lastMove = 'غادر ' + name + ' — أكملنا اللعب بدونه';
     updateConnectedPlayersList();
     renderUI();
@@ -2546,6 +2650,13 @@ let BANK = null;
 const USED_KEY = 'huroof-used-v2';
 let usedStore = {};
 try { usedStore = JSON.parse(localStorage.getItem(USED_KEY) || '{}'); } catch (e) { usedStore = {}; }
+// (2026-11-28) Audit H-3: section/riddle used-keys used to be per-letter
+// (sec:stage:letter), so one question matching two letters could be served
+// twice. Keys are now per section+stage; drop the stale per-letter keys so
+// the used-counter stays honest (one fresh cycle for those sections).
+Object.keys(usedStore).forEach((k) => {
+    if (/^(quiz|synonyms|proverbs|whoami|saudi|riddles):(medium|hard|expert):/.test(k)) delete usedStore[k];
+});
 function saveUsedStore() {
     try { localStorage.setItem(USED_KEY, JSON.stringify(usedStore)); } catch (e) {}
 }
@@ -2573,7 +2684,17 @@ function normalizeBank(json) {
             }
         });
     }
-    return { sections, total, version: (json && json.meta && json.meta.version) ? String(json.meta.version) : '' };
+    // (2026-11-28) Audit M-5: `total` counts everything in the file, including
+    // the unused easy stage and never-served sections. `servable` counts only
+    // what the picker can actually draw (STAGE_MIX + the letter-link fallback
+    // chain), so the lobby counter stops exaggerating the stock.
+    const servableStages = ['medium', 'hard', 'expert'];
+    const countStage = (sec, stages) => stages.reduce((a, st) => a + countItems(((sections[sec] || {})[st]) || []), 0);
+    const servable = countStage('words', servableStages)
+        + countItems(sections.letter_quiz || {})
+        + countStage('quiz', ['medium']) + countStage('synonyms', ['medium'])
+        + countStage('riddles', ['hard', 'expert']) + countStage('proverbs', ['hard', 'expert']) + countStage('whoami', ['hard', 'expert']);
+    return { sections, total, servable, version: (json && json.meta && json.meta.version) ? String(json.meta.version) : '' };
 }
 
 function embeddedBankFallback() {
@@ -2593,7 +2714,7 @@ function embeddedBankFallback() {
             });
         });
     });
-    return { sections, total, version: 'embedded' };
+    return { sections, total, servable: total, version: 'embedded' };
 }
 
 function renderBankStatus() {
@@ -2601,7 +2722,7 @@ function renderBankStatus() {
     if (bs) {
         if (BANK) {
             const used = usedCountTotal();
-            bs.textContent = 'بنك الأسئلة: ' + BANK.total + ' سؤالاً (إصدار ' + (BANK.version || '؟') + ') • استُخدم ' + used + ' من ' + BANK.total;
+            bs.textContent = 'بنك الأسئلة: ' + (BANK.servable || BANK.total) + ' سؤالاً قابلاً للسحب (إصدار ' + (BANK.version || '؟') + ') • استُخدم ' + used + ' من ' + (BANK.servable || BANK.total);
         } else {
             bs.textContent = 'جارٍ تحميل بنك الأسئلة…';
         }
@@ -2618,12 +2739,20 @@ function usedCountTotal() {
 
 function updateBankStats() {
     if (!BANK) { gameState.bankStats = { used: 0, total: 0, version: '' }; return; }
-    gameState.bankStats = { used: usedCountTotal(), total: BANK.total, version: BANK.version || '' };
+    gameState.bankStats = { used: usedCountTotal(), total: (BANK.servable || BANK.total), version: BANK.version || '' };
 }
+
+// (2026-11-28) Audit C-3: the room can only be created once the bank loads.
+let bankReady = false;
 
 async function loadBank() {
     try {
-        const res = await fetch('questions.json', { cache: 'default' });
+        // Bound the wait — a hung fetch used to leave the bank unloaded
+        // forever; after 10s fall back to the embedded bank instead.
+        const res = await Promise.race([
+            fetch('questions.json', { cache: 'default' }),
+            new Promise((_, rej) => setTimeout(() => rej(new Error('bank timeout')), 10000))
+        ]);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const json = await res.json();
         const nb = normalizeBank(json);
@@ -2634,15 +2763,17 @@ async function loadBank() {
     }
     updateBankStats();
     renderBankStatus();
+    bankReady = true;
+    const cb = document.getElementById('create-room-btn');
+    if (cb) cb.disabled = false;
 }
 
 async function refreshBank() {
     const bs = document.getElementById('bank-status');
     if (bs) bs.textContent = 'جارٍ تحديث بنك الأسئلة…';
     try {
-        if (BANK) {
-            try { localStorage.setItem('huroof-bank-backup', JSON.stringify(BANK)); } catch (e) {}
-        }
+        // (2026-11-28) Audit M-8: the backup write is deleted — it was written
+        // on every refresh (~600 KB) and never read back anywhere.
         const res = await fetch('questions.json', { cache: 'reload' });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const json = await res.json();
@@ -2651,9 +2782,9 @@ async function refreshBank() {
         BANK = nb;
         updateBankStats();
         renderBankStatus();
-        if (bs) bs.textContent = '✅ تم تحديث بنك الأسئلة — ' + BANK.total + ' سؤالاً (إصدار ' + (BANK.version || '؟') + ')';
+        if (bs) bs.textContent = '✅ تم تحديث بنك الأسئلة — ' + (BANK.servable || BANK.total) + ' سؤالاً قابلاً للسحب (إصدار ' + (BANK.version || '؟') + ')';
     } catch (e) {
-        if (bs) bs.textContent = 'تعذّر التحديث — ما زال البنك الحالي يعمل (' + (BANK ? BANK.total : 0) + ' سؤالاً).';
+        if (bs) bs.textContent = 'تعذّر التحديث — ما زال البنك الحالي يعمل (' + (BANK ? (BANK.servable || BANK.total) : 0) + ' سؤالاً).';
     }
 }
 
@@ -2694,8 +2825,17 @@ function showReaction(emoji, name) {
 function useHint() {
     const me = playerInfo.name || 'لاعب';
     const used = (gameState.hintsUsed && gameState.hintsUsed[me]) || 0;
-    if (used >= 3) { alert('استنفدت التلميحات الثلاثة لهذه اللعبة.'); return; }
-    if (gameState.selectedIdx === null || gameState.selectedIdx === undefined) { alert('اختر حرفاً أولاً.'); return; }
+    // (2026-11-28) Audit L-3: no blocking alert() — flash the message on the
+    // hint button itself instead.
+    const flashHintBtn = (msg) => {
+        const b = document.getElementById('hint-btn');
+        if (!b) return;
+        const old = b.textContent;
+        b.textContent = msg;
+        setTimeout(() => { b.textContent = old; }, 2000);
+    };
+    if (used >= 3) { flashHintBtn('استنفدت التلميحات'); return; }
+    if (gameState.selectedIdx === null || gameState.selectedIdx === undefined) { flashHintBtn('اختر حرفاً أولاً'); return; }
     if (isHost) {
         applyHint(me);
     } else if (hostConn && hostConn.open) {
@@ -2708,12 +2848,11 @@ function applyHint(name, fromConn) {
     gameState.hintsUsed[name] = (gameState.hintsUsed[name] || 0) + 1;
     let hintText = gameState.questionHint || '';
     if (!hintText) {
-        const a = gameState.answerText || '';
-        if (a && a !== '-') {
-            hintText = 'الإجابة من ' + a.length + ' أحرف';
-        } else {
-            hintText = 'لا يوجد تلميح لهذا السؤال';
-        }
+        // (2026-11-28) Audit M-13: never leak the answer length — with the
+        // options shown, the length alone identifies the answer. The picked
+        // letter is already public, so the fallback only restates it.
+        const L = gameState.selectedIdx !== null && gameState.grid[gameState.selectedIdx] ? gameState.grid[gameState.selectedIdx].letter : '';
+        hintText = L ? 'الإجابة تبدأ بحرف ' + L : 'لا يوجد تلميح لهذا السؤال';
     }
     gameState.lastMove = '💡 تم إرسال تلميح خاص';
     if (fromConn && fromConn.open) {
@@ -2742,6 +2881,10 @@ function doPassTurn() {
     // (2026-11-22) Keep the last answer on screen: the question is over, so
     // the playing host may finally see it.
     gameState.answerRevealed = true;
+    // (2026-11-28) Audit L-14: a passed question leaves no timed-out team
+    // behind for the next question, and the buzzer stays locked until opened.
+    gameState.buzzedOutTeams = {};
+    gameState.buzzerLocked = true;
     gameState.selectedIdx = null;
     gameState.questionOptions = null;
     gameState.questionHint = '';
@@ -2772,7 +2915,7 @@ playTimeUpSound = function () { if (soundOn) _playTimeUpSound(); };
 function playPopSound() {
     if (!soundOn) return;
     try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = getAudioCtx(); if (!ctx) return;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
@@ -2790,7 +2933,7 @@ function playPopSound() {
 function playCheerSound() {
     if (!soundOn) return;
     try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = getAudioCtx(); if (!ctx) return;
         [523, 659, 784, 1047].forEach((f, i) => {
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
@@ -3004,12 +3147,11 @@ function advanceStage() {
 }
 
 /* ===== Edit B (Phase 2): questions engine + stages + no-repeat ===== */
-/* Picker weights (fix 2026-11-09): a letter pick serves letter-linked content
-   ONLY. Before, the roll mixed generic sections in (quiz 15%, riddles, ...),
-   so picking ز could serve a generic question whose answer (خديجة) had
-   nothing to do with ز. Now: word 50% (a word starting with the letter),
-   letter_quiz 50% (MCQ whose correct answer starts with the letter).
-   Generic sections stay in the bank file but are never served for a letter pick. */
+/* Picker (2026-11-21, v2): a letter pick serves letter-linked content ONLY
+   (see STAGE_MIX in pickQuestionForLetter and the letter-link filter in
+   tryPickType). Medium draws quiz/synonyms; hard/expert draw riddles,
+   whoami, proverbs and letter_quiz; word/letter_quiz are the final fallback.
+   True/false and challenges are never served for a letter pick. */
 
 /* Fisher-Yates. Replaces sort(() => Math.random() - 0.5), which is not uniform.
    Used by the live grid shuffle and by option shuffling. */
@@ -3024,24 +3166,26 @@ function fyShuffle(list) {
     return a;
 }
 
-const PICK_WEIGHTS = [
-    ['word', 50], ['letter_quiz', 50]
-];
 
-function pickFromPool(key, pool) {
-    // Identity = array index (stable within one loaded bank version).
+function pickFromPool(key, pool, ids) {
+    // Identity = array index (stable within one loaded bank version), or a
+    // caller-supplied stable id. Section questions need ids: one answer can
+    // match two letters via the «ال» rule, and with per-letter keys the same
+    // question could be served twice in one game (audit H-3). With ids the
+    // key is per section+stage and each question is used once per cycle.
     // Never repeats until the pool is exhausted, then reshuffles (new cycle).
     if (!pool || !pool.length) return null;
     let used = usedStore[key] || [];
+    const idOf = (i) => (ids ? ids[i] : i);
     let avail = [];
-    for (let i = 0; i < pool.length; i++) if (!used.includes(i)) avail.push(i);
+    for (let i = 0; i < pool.length; i++) if (!used.includes(idOf(i))) avail.push(i);
     if (!avail.length) {
         usedStore[key] = [];
         saveUsedStore();
         avail = pool.map((_, i) => i);
     }
     const idx = avail[Math.floor(Math.random() * avail.length)];
-    usedStore[key] = (usedStore[key] || []).concat([idx]);
+    usedStore[key] = (usedStore[key] || []).concat([idOf(idx)]);
     saveUsedStore();
     updateBankStats();
     return { item: pool[idx], idx };
@@ -3075,7 +3219,9 @@ function tryPickType(type, letter, stage) {
         if (letterNorm !== 'ا' && s.startsWith('ال')) s = s.slice(2);
         return s.charAt(0) === letterNorm.charAt(0);
     };
-    const letterPool = (raw) => (raw || []).filter((it) => answerMatchesLetter(solvedText(it), letter));
+    // Each entry carries its index in the raw section array — a stable id so
+    // one question is never served twice under two letters (audit H-3).
+    const letterPool = (raw) => (raw || []).map((it, i) => ({ it, src: i })).filter((p) => answerMatchesLetter(solvedText(p.it), letter));
     if (type === 'word') {
         // Harder-word rule (2026-11-11, "أصعب للكل"): the correct word must be
         // at least MIN_WORD_LEN[stage] letters long, so the prompt is not
@@ -3140,7 +3286,7 @@ function tryPickType(type, letter, stage) {
             const prompt = longEnough
                 ? 'اذكر كلمة تبدأ بحرف ' + letter + ' من ' + minLen + ' أحرف على الأقل (مرحلة ' + STAGE_NAMES[stage] + ')'
                 : 'اذكر كلمة تبدأ بحرف ' + letter + ' (مرحلة ' + STAGE_NAMES[stage] + ')';
-            setQ(prompt, it, opts, 'الكلمة من ' + it.length + ' أحرف', 'word');
+            setQ(prompt, it, opts, longEnough ? 'الكلمة من ' + minLen + ' أحرف على الأقل' : '', 'word');
         } else {
             setQ(it.q, it.a || it.answer || '-', opts, '', 'word');
         }
@@ -3156,7 +3302,7 @@ function tryPickType(type, letter, stage) {
     }
     if (type === 'riddle') {
         const pool = letterPool(S.riddles && S.riddles[stage]);
-        const picked = pool.length ? pickFromPool(usedKey('riddles', stage + ':' + letter), pool) : null;
+        const picked = pool.length ? pickFromPool(usedKey('riddles', stage), pool.map((p) => p.it), pool.map((p) => 'riddles:' + stage + ':' + p.src)) : null;
         if (!picked) return false;
         setQ(picked.item.q, picked.item.answer, null, picked.item.hint || '', 'riddle');
         return true;
@@ -3176,7 +3322,7 @@ function tryPickType(type, letter, stage) {
     const sec = secMap[type];
     if (!sec) return false;
     const pool = letterPool(S[sec] && S[sec][stage]);
-    const picked = pool.length ? pickFromPool(usedKey(sec, stage + ':' + letter), pool) : null;
+    const picked = pool.length ? pickFromPool(usedKey(sec, stage), pool.map((p) => p.it), pool.map((p) => sec + ':' + stage + ':' + p.src)) : null;
     if (!picked) return false;
     const it = picked.item;
     const correct = it.options[it.answer];
@@ -3192,8 +3338,8 @@ function pickQuestionForLetter(letter) {
     const stage = STAGE_KEYS[gameState.stageIndex] || 'medium';
     const S = (BANK && BANK.sections) || {};
     const hasFullBank = !!S.quiz;
-    /* STAGE-MIX (reversible alone): replace this table with PICK_WEIGHTS
-       (word 50 / letter_quiz 50) to restore the old draw.
+    /* STAGE-MIX (reversible alone): the old 50/50 word/letter_quiz draw was
+       removed in the 2026-11-28 audit cleanup (PICK_WEIGHTS deleted).
        Medium: facts and synonyms. Hard and expert: riddles, who am I,
        proverbs, and the single unsplit letter_quiz list — heavier on expert.
        Section answers must start with the selected letter (see tryPickType);
@@ -3232,6 +3378,15 @@ function pickQuestionForLetter(letter) {
 /* ---------- selectCell / loadQuestionForSelected / changeQuestion (overrides) ---------- */
 function selectCell(idx) {
     if (!isHost || gameState.winner || gameState.stageWinner || !gameState.grid[idx]) return;
+    // (2026-11-28) Audit C-3: never serve a question before the bank loads —
+    // BANK is null while questions.json is still fetching, and the fallback
+    // would show an open question with no answer.
+    if (!BANK) {
+        gameState.lastMove = '⏳ بنك الأسئلة ما زال يتحمّل — انتظر لحظة ثم أعد المحاولة';
+        renderUI();
+        broadcastState();
+        return;
+    }
     stopHostTimer();
     gameState.buzzedPlayer = null;
     gameState.timerExpired = false;
@@ -3520,21 +3675,27 @@ function onHostConnection(conn) {
 
 /* ---------- TV view: read-only, zero buttons/inputs, live STATE updates ---------- */
 let tvTimer = null;
+let tvFailCount = 0;
 
 function startTvView(roomCode) {
     document.body.classList.add('tv-mode');
     const roomId = normalizeRoomCode(roomCode);
-    gameState.roomCodeShort = roomId.replace(/^huroof-/, '');
+    // (2026-11-28) Audit C-1: the room code comes from the URL — never trust
+    // it as HTML. Only a strict huroof-XXXX code is accepted; anything else
+    // shows an error and never connects. The code is rendered via textContent.
+    const roomOk = /^huroof-[A-Z]{4}$/i.test(roomId);
+    gameState.roomCodeShort = roomOk ? roomId.replace(/^huroof-/i, '') : '—';
     let tv = document.getElementById('tv-screen');
     if (!tv) {
         tv = document.createElement('div');
         tv.id = 'tv-screen';
         tv.className = 'screen';
         tv.innerHTML = '<h1>🎮 لعبة الحروف</h1>'
-            + '<div class="tv-room" id="tv-room-code">الغرفة: ' + gameState.roomCodeShort + '</div>'
+            + '<div class="tv-room" id="tv-room-code"></div>'
             + '<div class="tv-scores"><span class="tv-score-green">🟢 الأخضر: <b id="tv-score-green">0</b></span>'
             + '<span class="tv-score-orange">🟠 البرتقالي: <b id="tv-score-orange">0</b></span></div>'
             + '<div id="tv-turn" class="tv-turn">بانتظار بدء اللعبة…</div>'
+            + '<div id="tv-timer" class="tv-turn" style="display:none;"></div>'
             + '<div id="tv-buzzer-state" class="tv-turn" style="display:none;"></div>'
             + '<div id="tv-grid"></div>'
             + '<div id="tv-question" class="tv-question">—</div>'
@@ -3546,10 +3707,12 @@ function startTvView(roomCode) {
         const rf = document.getElementById('reactions-float');
         if (rf) tv.appendChild(rf);
     }
+    document.getElementById('tv-room-code').textContent = 'الغرفة: ' + gameState.roomCodeShort;
     document.getElementById('lobby-screen').classList.remove('active');
     document.getElementById('game-screen').classList.remove('active');
     document.getElementById('room-lobby-screen').classList.remove('active');
     tv.classList.add('active');
+    if (!roomOk) { tvStatus('رمز غرفة غير صالح — تحقق من الرابط'); return; }
     tvConnect(roomId);
 }
 
@@ -3563,13 +3726,22 @@ function tvConnect(roomId) {
     const p = new Peer();
     peer = p;
     let settled = false;
-    const schedule = (ms) => { if (tvTimer) clearTimeout(tvTimer); tvTimer = setTimeout(() => tvConnect(roomId), ms); };
+    // (2026-11-28) Audit M-10: bounded retries with backoff — a TV left open
+    // used to reconnect every 3s forever (~28,800 attempts/day). The delay
+    // doubles (3s → 30s max) and stops after 10 failures with a message.
+    const schedule = () => {
+        tvFailCount++;
+        if (tvFailCount > 10) { tvStatus('تعذّر الاتصال بالغرفة بعد عدة محاولات — تحقق من الرمز وأعد تحميل الصفحة'); return; }
+        const ms = Math.min(30000, 3000 * Math.pow(2, tvFailCount - 1));
+        if (tvTimer) clearTimeout(tvTimer);
+        tvTimer = setTimeout(() => tvConnect(roomId), ms);
+    };
     const to = setTimeout(() => {
         if (settled) return;
         settled = true;
         try { p.destroy(); } catch (e) {}
         tvStatus('تعذّر الاتصال — إعادة المحاولة…');
-        schedule(3000);
+        schedule();
     }, CONN_JOIN_TIMEOUT_MS);
     p.on('open', () => {
         const conn = p.connect(roomId);
@@ -3578,6 +3750,7 @@ function tvConnect(roomId) {
             if (settled) return;
             settled = true;
             clearTimeout(to);
+            tvFailCount = 0;
             tvStatus('متصل • الغرفة ' + roomId.replace(/^huroof-/, ''));
             lastHeard = Date.now();
             startHeartbeat();
@@ -3593,17 +3766,17 @@ function tvConnect(roomId) {
             }
         });
         conn.on('error', () => {
-            if (!settled) { settled = true; clearTimeout(to); tvStatus('تعذّر الاتصال — إعادة المحاولة…'); schedule(3000); }
+            if (!settled) { settled = true; clearTimeout(to); tvStatus('تعذّر الاتصال — إعادة المحاولة…'); schedule(); }
         });
         conn.on('close', () => {
             stopHeartbeat();
             tvStatus('انقطع الاتصال — إعادة المحاولة…');
             try { p.destroy(); } catch (e) {}
-            schedule(3000);
+            schedule();
         });
     });
     p.on('error', () => {
-        if (!settled) { settled = true; clearTimeout(to); tvStatus('تعذّر الاتصال — إعادة المحاولة…'); schedule(3000); }
+        if (!settled) { settled = true; clearTimeout(to); tvStatus('تعذّر الاتصال — إعادة المحاولة…'); schedule(); }
     });
 }
 
@@ -3625,6 +3798,15 @@ function renderTv() {
             bs.textContent = gameState.buzzerLocked ? '🔒 الجرس مقفل — بانتظار المقدم' : '🔓 الجرس مفتوح';
         } else {
             bs.style.display = 'none';
+        }
+    }
+    const tm = document.getElementById('tv-timer');
+    if (tm) {
+        if (gameState.phase === 'playing' && gameState.selectedIdx !== null && !gameState.winner && typeof gameState.timeLeft === 'number' && gameState.timeLeft > 0) {
+            tm.style.display = 'block';
+            tm.textContent = '⏱️ الوقت المتبقي: ' + gameState.timeLeft + ' ث';
+        } else {
+            tm.style.display = 'none';
         }
     }
     const qEl = document.getElementById('tv-question');
@@ -3830,6 +4012,14 @@ colorSelectedCell = function (color) {
         // playing host may now see the correct answer (it stays hidden while
         // the question is live, so they cannot buzz and pick it).
         if (after === 'green' || after === 'orange') gameState.answerRevealed = true;
+        // (2026-11-28) Audit C-2 + H-2: the question is over once a cell is
+        // scored. Close it: no more buzzes on this question (the other team
+        // could re-buzz the same question and steal the cell), and the next
+        // letter becomes pickable again — by the host or remotely.
+        if (after === 'green' || after === 'orange') {
+            gameState.selectedIdx = null;
+            gameState.buzzerLocked = true;
+        }
         if ((after === 'green' || after === 'orange') && !gameState.winner && !gameState.stageWinner) {
             gameState.turn = after;
             gameState.lastMove = '✅ ' + (after === 'green' ? 'الفريق الأخضر 🟢' : 'الفريق البرتقالي 🟠') + ' أخذ الحرف — الدور يبقى للفريق ' + (after === 'green' ? 'الأخضر 🟢' : 'البرتقالي 🟠');
@@ -3917,6 +4107,13 @@ function onJoinedConnClosed(conn) {
         gameState.roster = (gameState.roster || []).filter(r => r.peerId !== conn.peer);
         const stillHere = connections.some(c => c.joined && c.playerName === wasPlayer);
         if (gameState.phase === 'playing' && !stillHere) {
+            // (2026-11-28) Audit H-6: pausing must freeze the clock — the
+            // turn/answer timer kept running while "waiting", so a team could
+            // lose its turn to a disconnect. Save the time left and whether
+            // a buzz was live, to resume it on return.
+            stopHostTimer();
+            gameState.pausedTimeLeft = gameState.timeLeft || 0;
+            gameState.pausedWasBuzz = !!gameState.buzzedPlayer;
             gameState.paused = { name: wasPlayer, peerId: conn.peer || '', joined: true };
         } else if (stillHere && gameState.paused && (gameState.paused.peerId === conn.peer || gameState.paused.name === wasPlayer)) {
             gameState.paused = null;
